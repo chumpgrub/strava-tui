@@ -1,0 +1,140 @@
+## RENAMED Requirements
+
+- FROM: `### Requirement: Map and Charts placeholders`
+- TO: `### Requirement: Map placeholder`
+
+## MODIFIED Requirements
+
+### Requirement: Map placeholder
+The Map tab SHALL show a muted note that it is not available yet. The note SHALL NOT be an error.
+
+#### Scenario: Map tab
+- **WHEN** the user presses `2`
+- **THEN** the Map tab is active and shows a muted "not available yet" note
+
+### Requirement: Tabs and keys
+The screen SHALL show a tab bar with six tabs in this order: Overview, Map, Charts, Segments, Zones, Laps. The active tab SHALL be highlighted and also marked in a way that does not rely on colour. The screen SHALL support these keys:
+
+| Key | Action |
+|---|---|
+| `1`–`6` | Switch to that tab |
+| `Tab` / `Shift+Tab` | Next / previous tab, wrapping around |
+| `j` / `↓`, `k` / `↑` | Move the selection in the active tab's table |
+| `g` / `G` | Jump to the first / last row of the active tab's table, or on the Charts tab move the cursor to the start / end |
+| `h` / `←`, `l` / `→` | On the Charts tab, move the cursor one column left / right |
+| `H` / `L` | On the Charts tab, move the cursor ten columns left / right |
+| `x` | On the Charts tab, toggle the x axis between distance and time |
+| `s` | On the Laps tab, toggle between laps and splits |
+| `r` | Refetch this ride's detail and streams (in addition to starting a sync) |
+| `o` | Open the ride's Strava page in the browser |
+| `Esc` | Return to the feed |
+
+A ride SHALL always open on the Overview tab, with the chart cursor at the start of the ride and the x axis set to distance. The cursor position and x axis SHALL be kept when switching tabs within the same ride. The help overlay SHALL list these keys when it is opened on the ride detail screen. `Esc` SHALL return to the feed with the same selection, search, filters and scroll position as before the ride was opened.
+
+#### Scenario: Number keys switch tabs
+- **WHEN** the ride is on the Overview tab and the user presses `4`
+- **THEN** the Segments tab is shown and marked active
+
+#### Scenario: Tab wraps around
+- **WHEN** the Laps tab is active and the user presses `Tab`
+- **THEN** the Overview tab becomes active
+
+#### Scenario: Help on ride detail
+- **WHEN** the user presses `?` on the ride detail screen
+- **THEN** the overlay lists the global keys and the ride keys above
+
+#### Scenario: Back to feed
+- **WHEN** the user opens the 40th ride, switches to the Zones tab and presses `Esc`
+- **THEN** the feed shows the 40th ride selected, with the scroll position and filters as before
+
+#### Scenario: Cursor kept across tabs
+- **WHEN** the user moves the chart cursor to 30 km, switches to the Segments tab, then presses `3`
+- **THEN** the Charts tab shows the cursor at 30 km
+
+### Requirement: Overview tab
+The Overview tab SHALL show a stats grid with: distance, moving time, elapsed time, elevation gain, average and max speed, average and max heart rate, calories, and relative effort. For indoor rides (sport type `VirtualRide` or the trainer flag set), it SHALL also show average power, normalized power, max power, intensity factor and TSS, as defined in `ride-metrics`, with TSS labelled as an estimate. Outdoor rides SHALL NOT show power stats, even when Strava provides estimated power. Any stat that is unavailable SHALL render as a muted `—`, never as `0`, `NaN` or `undefined`. Units and number formats SHALL match the feed's, except that distance SHALL show two decimal places, as Strava shows a ride's distance (for example `4.64 mi`). Below the grid, the tab SHALL show an elevation profile: an area chart of altitude against distance, the full width of the screen and 5 rows high, with the maximum and minimum elevation labelled in the configured units. The profile SHALL be omitted, without a note, when the ride has no altitude or distance stream, when its streams are still loading, or when the terminal leaves fewer than 3 rows for it, in which case it SHALL shrink to fit down to that minimum. Below the profile, the tab SHALL show the ride's description, wrapped to the screen width, or nothing when it has none.
+
+#### Scenario: Outdoor ride
+- **WHEN** an outdoor ride with heart rate and Strava-estimated power is opened
+- **THEN** the grid shows heart rate and no power, NP, IF or TSS stats
+
+#### Scenario: Indoor ride with FTP
+- **WHEN** a `VirtualRide` with a watts stream is opened and the effective FTP is 250 W
+- **THEN** the grid shows average, normalized and max power, IF and TSS, and TSS is marked as an estimate
+
+#### Scenario: Indoor ride without FTP
+- **WHEN** an indoor ride with a watts stream is opened and no FTP is known
+- **THEN** NP is shown, IF and TSS show `—`, and a muted note says to set FTP on Strava or with the `ftp` config key
+
+#### Scenario: Missing heart rate
+- **WHEN** a ride has no heart-rate data
+- **THEN** average and max HR show a muted `—`
+
+#### Scenario: Elevation profile
+- **WHEN** an outdoor ride with altitude and distance streams, ranging from 112 m to 486 m, is opened with metric units
+- **THEN** an elevation profile appears below the stats grid, labelled `486 m` at the top and `112 m` at the bottom
+
+#### Scenario: Trainer ride without altitude
+- **WHEN** an indoor trainer ride with no altitude stream is opened
+- **THEN** the Overview shows no elevation profile and no note about it
+
+## ADDED Requirements
+
+### Requirement: Charts tab
+The Charts tab SHALL show stacked charts of the ride's streams against a shared x axis, in this order: elevation (area chart), speed, heart rate, power, and cadence (line charts). Each chart SHALL appear only when its stream exists and has usable values. Power SHALL be charted only for indoor rides. Each chart SHALL be labelled with its name and show its maximum and minimum in the configured units (`m`/`ft`, `km/h`/`mph`, `bpm`, `W`, `rpm`). The x axis SHALL be distance by default, in km or mi, with tick labels under the last chart. With `x`, it SHALL switch to elapsed time, in `h:mm`. On the time axis, pauses longer than 30 seconds SHALL be shown as gaps rather than joined lines. When the ride has no distance stream, the x axis SHALL be time, and `x` SHALL show a muted note that distance isn't available.
+
+The charts SHALL share the available height equally, each at least 3 rows high plus its label. When not all of them fit, the lowest charts in the order above SHALL be left out, and a muted note SHALL say how many charts are hidden and that a taller terminal shows them. The charts SHALL resize when the terminal is resized.
+
+#### Scenario: Outdoor ride with HR
+- **WHEN** an outdoor ride with altitude, distance, speed, heart-rate and cadence streams and a Strava-estimated watts stream is opened on the Charts tab
+- **THEN** elevation, speed, heart rate and cadence charts are shown against distance, and no power chart
+
+#### Scenario: Indoor ride with power
+- **WHEN** a `VirtualRide` with heart-rate, watts and cadence streams and no altitude stream is opened on the Charts tab
+- **THEN** speed, heart rate, power and cadence charts are shown, and no elevation chart
+
+#### Scenario: Toggle to time
+- **WHEN** the Charts tab shows a 2-hour ride against distance and the user presses `x`
+- **THEN** the charts are redrawn against elapsed time with tick labels such as `0:30` and `1:00`
+
+#### Scenario: Café stop on the time axis
+- **WHEN** a ride has a 20-minute pause and the x axis is time
+- **THEN** every chart is blank over those 20 minutes
+
+#### Scenario: Short terminal
+- **WHEN** five charts are available and the terminal leaves room for only three
+- **THEN** elevation, speed and heart rate are shown, and a muted note says two charts are hidden
+
+### Requirement: Chart cursor and readout
+The Charts tab SHALL show a vertical cursor at one position on the x axis, marked across every chart in a way that does not rely on colour alone, plus a marker on the x-axis row. Above the charts, a readout line SHALL show the distance and elapsed time at the cursor, then each charted stream's value there in the configured units, with a muted `—` for a missing value. The cursor SHALL stay on the same sample of the ride when the x axis is toggled or the terminal is resized. It SHALL stop at the first and last column instead of wrapping.
+
+#### Scenario: Move the cursor
+- **WHEN** the cursor is at the start of the ride and the user presses `l` five times
+- **THEN** the cursor is five columns to the right and the readout shows the values for that position
+
+#### Scenario: Readout values
+- **WHEN** the cursor is at a sample at 12.4 km and 0:42:10 with 215 m, 28.3 km/h, 152 bpm and 88 rpm, with metric units
+- **THEN** the readout shows `12.4 km`, `0:42:10`, `215 m`, `28.3 km/h`, `152 bpm` and `88 rpm`
+
+#### Scenario: Stop at the end
+- **WHEN** the user presses `G` and then `l`
+- **THEN** the cursor stays on the last column
+
+#### Scenario: Cursor survives axis toggle
+- **WHEN** the cursor is at 30 km and the user presses `x`
+- **THEN** the cursor is at the elapsed time of the sample at 30 km
+
+### Requirement: Charts loading and missing data
+While a ride's streams are being fetched, the Charts tab SHALL show a loading indicator. When the streams fetch failed, it SHALL show the same reason and `r` hint as the other detail tabs. When streams were fetched and none can be charted, for example for a manual activity, it SHALL show a muted note that the ride has no stream data to chart. None of these states SHALL be shown as a broken or empty chart.
+
+#### Scenario: Streams loading
+- **WHEN** the user opens an uncached ride and switches to the Charts tab before its streams arrive
+- **THEN** a loading indicator is shown, and the charts replace it once the streams arrive
+
+#### Scenario: Manual activity
+- **WHEN** a ride whose streams were fetched but are empty is opened on the Charts tab
+- **THEN** a muted note says there is no stream data to chart
+
+#### Scenario: Offline without cached streams
+- **WHEN** the user opens a ride with no cached streams while offline and switches to the Charts tab
+- **THEN** the tab says the streams couldn't be loaded because the app is offline and that `r` retries
