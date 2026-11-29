@@ -1,0 +1,50 @@
+schema: spec-driven
+
+context: |
+  Product: strava-tui, a terminal UI for browsing the athlete's own Strava rides.
+  Full plan and roadmap: PLAN.md at the repo root.
+  Tech stack: TypeScript (Node 20+), Ink + @inkjs/ui (React for the terminal),
+    SQLite via better-sqlite3, native fetch, @mapbox/polyline, tsx (dev), tsup (build),
+    vitest + ink-testing-library (tests).
+  Domain constraints:
+    - Rides only (Ride, VirtualRide, GravelRide, MountainBikeRide, EBikeRide,
+      EMountainBikeRide, Velomobile). Read-only access to Strava.
+    - Power data exists only on indoor rides; heart rate on all rides; indoor rides
+      may have no GPS. Every view must degrade cleanly when data is missing.
+    - Strava rate limits are tight: cache everything locally in SQLite, fetch detail and
+      streams lazily, and keep background jobs within a budget read from the
+      X-RateLimit headers.
+    - Fitness/fatigue/form (CTL/ATL/TSB) are computed locally (power TSS for indoor,
+      hrTSS for HR-only) and must be labelled as estimates.
+  Rendering: maps and charts use a custom braille canvas; no basemap tiles.
+
+# Project context (optional)
+# This is shown to AI when creating artifacts.
+# Add your tech stack, conventions, style guides, domain knowledge, etc.
+# Example:
+#   context: |
+#     Tech stack: TypeScript, React, Node.js
+#     We use conventional commits
+#     Domain: e-commerce platform
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always include a "Non-goals" section
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing

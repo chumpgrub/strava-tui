@@ -1,0 +1,78 @@
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, test } from "vitest";
+import { DEFAULT_REDIRECT_PORT, loadConfig } from "../src/config.js";
+import { ConfigError } from "../src/errors.js";
+import { tmpDir } from "./helpers/tmp.js";
+
+function withFile(contents: string): string {
+  const file = path.join(tmpDir(), "config.toml");
+  writeFileSync(file, contents);
+  return file;
+}
+
+function loadError(file: string, env = {}): ConfigError {
+  try {
+    loadConfig({ file, env });
+  } catch (err) {
+    expect(err).toBeInstanceOf(ConfigError);
+    return err as ConfigError;
+  }
+  throw new Error("expected loadConfig to throw");
+}
+
+describe("loadConfig", () => {
+  test("missing file gives defaults", () => {
+    const c = loadConfig({ file: path.join(tmpDir(), "config.toml"), env: {} });
+    expect(c.units).toBe("metric");
+    expect(c.strava.redirectPort).toBe(DEFAULT_REDIRECT_PORT);
+    expect(c.strava.clientId).toBeUndefined();
+    expect(c.strava.clientSecret).toBeUndefined();
+  });
+
+  test("applies values from the file", () => {
+    const file = withFile(
+      'units = "imperial"\n[strava]\nclient_id = 12345\nclient_secret = "s3cret"\nredirect_port = 9000\n',
+    );
+    const c = loadConfig({ file, env: {} });
+    expect(c.units).toBe("imperial");
+    expect(c.strava).toEqual({ clientId: "12345", clientSecret: "s3cret", redirectPort: 9000 });
+  });
+
+  test("environment overrides the file", () => {
+    const file = withFile('[strava]\nclient_id = "111"\nclient_secret = "file-secret"\n');
+    const c = loadConfig({ file, env: { STRAVA_CLIENT_ID: "222", STRAVA_CLIENT_SECRET: "env-secret" } });
+    expect(c.strava.clientId).toBe("222");
+    expect(c.strava.clientSecret).toBe("env-secret");
+  });
+
+  test("invalid units names key, path and allowed values", () => {
+    const file = withFile('units = "furlongs"\n');
+    const err = loadError(file);
+    expect(err.key).toBe("units");
+    expect(err.message).toContain(file);
+    expect(err.message).toContain('"metric"');
+    expect(err.message).toContain('"imperial"');
+  });
+
+  test("invalid redirect port", () => {
+    const err = loadError(withFile("[strava]\nredirect_port = 70000\n"));
+    expect(err.key).toBe("strava.redirect_port");
+  });
+
+  test("malformed TOML reports the line", () => {
+    const file = withFile('units = "metric"\n[strava]\nclient_id = = 3\n');
+    const err = loadError(file);
+    expect(err.line).toBe(3);
+    expect(err.message).toContain(file);
+    expect(err.message).toContain("line 3");
+  });
+
+  test("secrets never appear in error messages", () => {
+    const secret = "do-not-leak-0123456789";
+    const parseErr = loadError(withFile(`[strava]\nclient_secret = "${secret}" oops\n`));
+    expect(parseErr.message).not.toContain(secret);
+    const typeErr = loadError(withFile(`units = "${secret}"\n[strava]\nclient_secret = "${secret}"\n`));
+    expect(typeErr.message).not.toContain(secret);
+  });
+});

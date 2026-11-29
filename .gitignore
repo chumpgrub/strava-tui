@@ -1,0 +1,9 @@
+node_modules/
+dist/
+coverage/
+.env*
+*.log
+
+# local credentials (real config lives in ~/.config/strava-tui/)
+config.toml
+tokens.json

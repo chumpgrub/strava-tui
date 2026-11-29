@@ -1,0 +1,124 @@
+import { readFileSync } from "node:fs";
+import { parse, TomlError } from "smol-toml";
+import { ConfigError } from "./errors.js";
+import type { Env } from "./paths.js";
+
+export type Units = "metric" | "imperial";
+
+export interface Config {
+  /** Path of the config file (whether or not it exists). */
+  path: string;
+  strava: {
+    clientId?: string;
+    clientSecret?: string;
+    redirectPort: number;
+  };
+  units: Units;
+}
+
+export const DEFAULT_REDIRECT_PORT = 8723;
+const UNITS: readonly Units[] = ["metric", "imperial"];
+
+type Table = Record<string, unknown>;
+
+function isTable(v: unknown): v is Table {
+  return typeof v === "object" && v !== null && !Array.isArray(v) && !(v instanceof Date);
+}
+
+function isInteger(v: unknown): v is number | bigint {
+  return (typeof v === "number" && Number.isInteger(v)) || typeof v === "bigint";
+}
+
+function readText(file: string): string | undefined {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw new ConfigError(`Could not read config file ${file}: ${(err as Error).message}`, {
+      path: file,
+      cause: err,
+    });
+  }
+}
+
+function parseToml(file: string, text: string): Table {
+  try {
+    return parse(text) as Table;
+  } catch (err) {
+    if (err instanceof TomlError) {
+      // Only the first line of the message: the rest quotes source lines,
+      // which could contain the client secret.
+      const reason = err.message.split("\n")[0]?.replace(/^Invalid TOML document:\s*/, "");
+      throw new ConfigError(
+        `Could not parse config file ${file}: line ${err.line}, column ${err.column}: ${reason}`,
+        { path: file, line: err.line, cause: err },
+      );
+    }
+    throw err;
+  }
+}
+
+function invalid(file: string, key: string, expected: string): ConfigError {
+  return new ConfigError(`Invalid value for "${key}" in ${file}: expected ${expected}.`, {
+    path: file,
+    key,
+  });
+}
+
+/** Load config.toml (optional) and apply environment overrides. */
+export function loadConfig(opts: { file: string; env?: Env }): Config {
+  const { file } = opts;
+  const env = opts.env ?? process.env;
+  const text = readText(file);
+  const doc: Table = text === undefined ? {} : parseToml(file, text);
+
+  const config: Config = {
+    path: file,
+    strava: { redirectPort: DEFAULT_REDIRECT_PORT },
+    units: "metric",
+  };
+
+  if (doc.strava !== undefined) {
+    if (!isTable(doc.strava)) throw invalid(file, "strava", "a table ([strava])");
+    const s = doc.strava;
+
+    if (s.client_id !== undefined) {
+      if (typeof s.client_id === "string" && s.client_id.trim() !== "") {
+        config.strava.clientId = s.client_id.trim();
+      } else if (isInteger(s.client_id)) {
+        config.strava.clientId = String(s.client_id);
+      } else {
+        throw invalid(file, "strava.client_id", "a non-empty string or integer");
+      }
+    }
+
+    if (s.client_secret !== undefined) {
+      if (typeof s.client_secret !== "string" || s.client_secret.trim() === "") {
+        throw invalid(file, "strava.client_secret", "a non-empty string");
+      }
+      config.strava.clientSecret = s.client_secret.trim();
+    }
+
+    if (s.redirect_port !== undefined) {
+      const port = Number(s.redirect_port);
+      if (!isInteger(s.redirect_port) || port < 1 || port > 65535) {
+        throw invalid(file, "strava.redirect_port", "an integer between 1 and 65535");
+      }
+      config.strava.redirectPort = port;
+    }
+  }
+
+  if (doc.units !== undefined) {
+    if (typeof doc.units !== "string" || !UNITS.includes(doc.units as Units)) {
+      throw invalid(file, "units", `one of ${UNITS.map((u) => `"${u}"`).join(", ")}`);
+    }
+    config.units = doc.units as Units;
+  }
+
+  const envId = env.STRAVA_CLIENT_ID?.trim();
+  const envSecret = env.STRAVA_CLIENT_SECRET?.trim();
+  if (envId) config.strava.clientId = envId;
+  if (envSecret) config.strava.clientSecret = envSecret;
+
+  return config;
+}
