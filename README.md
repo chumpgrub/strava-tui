@@ -7,6 +7,7 @@ See [PLAN.md](PLAN.md) for the roadmap.
 
 - Node.js 22.13 or newer (uses the built-in `node:sqlite`)
 - A Strava account and a personal Strava API application
+- A terminal font with braille glyphs (U+2800–U+28FF) for charts; most monospace fonts have them
 
 ## Setup
 
@@ -74,6 +75,8 @@ Background syncing pauses at 80% of Strava's rate limit and resumes when the win
 | `/` | Search ride names (fuzzy); `Enter` keeps it, `Esc` clears it | |
 | `f` | Filters: date range, outdoor/indoor, bike, minimum distance | |
 | `Esc` | Clear the search | Back to the feed |
+| `h` / `l`, `←` / `→` | | Charts tab: move the cursor (`H` / `L`: 10 columns; `g` / `G`: start / end) |
+| `x` | | Charts tab: charts against distance / time |
 | `o` | | Open the ride on strava.com |
 | `r` | Sync now | Sync now |
 | `?` | Help | Help |

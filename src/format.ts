@@ -26,16 +26,36 @@ export function distanceInUnit(m: number, units: Units): number {
   return units === "imperial" ? m / 1609.344 : m / 1000;
 }
 
+/** Elevation in the configured unit (m or ft), as a number. */
+export function elevationInUnit(m: number, units: Units): number {
+  return units === "imperial" ? m * 3.28084 : m;
+}
+
+/** Speed in the configured unit (km/h or mph), as a number. */
+export function speedInUnit(mps: number, units: Units): number {
+  return units === "imperial" ? mps * 2.236936 : mps * 3.6;
+}
+
+export function speedUnit(units: Units): string {
+  return units === "imperial" ? "mph" : "km/h";
+}
+
+/** `H:MM:SS`, always with hours (a position within a ride). */
+export function clock(totalS: number): string {
+  const s = Math.max(0, Math.round(totalS));
+  return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
 export function distanceUnit(units: Units): string {
   return units === "imperial" ? "mi" : "km";
 }
 
 export function elevation(m: number, units: Units): string {
-  return units === "imperial" ? `${grouped(m * 3.28084)} ft` : `${grouped(m)} m`;
+  return `${grouped(elevationInUnit(m, units))} ${units === "imperial" ? "ft" : "m"}`;
 }
 
 export function speed(mps: number, units: Units): string {
-  return units === "imperial" ? `${(mps * 2.236936).toFixed(1)} mph` : `${(mps * 3.6).toFixed(1)} km/h`;
+  return `${speedInUnit(mps, units).toFixed(1)} ${speedUnit(units)}`;
 }
 
 /** `H:MM:SS`, or `M:SS` under an hour. */

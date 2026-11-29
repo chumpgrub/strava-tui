@@ -1,12 +1,47 @@
 import { Box, Text } from "ink";
+import { useMemo } from "react";
 import { powerMetrics } from "../../analysis/power.js";
-import { type Stat, StatGrid } from "../../components/StatGrid.js";
+import { BrailleView } from "../../components/BrailleView.js";
+import { type Stat, StatGrid, statGridRows } from "../../components/StatGrid.js";
 import type { Units } from "../../config.js";
 import { distance, duration, elevation, grouped, speed } from "../../format.js";
 import type { RideDetailState } from "../../hooks/useRideDetail.js";
 import { isIndoor } from "../../ride.js";
+import { plotChart } from "../../render/chart.js";
+import type { ChartData } from "./chartData.js";
 
-export function Overview(props: { rd: RideDetailState; units: Units; width: number; ftp: number | null }) {
+const PROFILE_ROWS = 5;
+const PROFILE_MIN_ROWS = 3;
+
+/** Altitude against distance, or null when there's no altitude or distance stream. */
+function ElevationProfile(props: { chart: ChartData | null; width: number; rows: number }) {
+  const { chart, width, rows } = props;
+  const plot = useMemo(() => {
+    const elevation = chart?.series.find((s) => s.key === "elevation");
+    const ax = chart?.axes.distance;
+    if (!elevation || !ax || rows < PROFILE_MIN_ROWS) return null;
+    const p = plotChart(
+      { x: ax.x, y: elevation.values },
+      { columns: width, rows, kind: "area", color: elevation.color, xRange: ax.range, formatY: elevation.formatAxis },
+    );
+    return p.fits && !p.empty ? p : null;
+  }, [chart, width, rows]);
+  if (!plot) return null;
+  return (
+    <Box marginTop={1}>
+      <BrailleView cells={plot.cells} gutter={plot.gutter} />
+    </Box>
+  );
+}
+
+export function Overview(props: {
+  rd: RideDetailState;
+  units: Units;
+  width: number;
+  height: number;
+  ftp: number | null;
+  chart: ChartData | null;
+}) {
   const { data, loading } = props.rd;
   if (!data) return null;
   const r = data.ride;
@@ -54,12 +89,15 @@ export function Overview(props: { rd: RideDetailState; units: Units; width: numb
   }
 
   const description = d?.description?.trim();
+  // The grid and FTP note come first; the profile takes up to 5 of the rows left (plus its top margin).
+  const profileRows = Math.min(PROFILE_ROWS, props.height - statGridRows(stats.length, props.width) - (ftpNote ? 1 : 0) - 1);
   return (
     <Box flexDirection="column">
       <StatGrid stats={stats} width={props.width} />
       {ftpNote && (
         <Text dimColor>No FTP known: set it on Strava, or with the `ftp` key in config.toml, for IF and TSS.</Text>
       )}
+      <ElevationProfile chart={props.chart} width={props.width} rows={profileRows} />
       {description ? (
         <Box marginTop={1} width={props.width}>
           <Text wrap="wrap">{description}</Text>

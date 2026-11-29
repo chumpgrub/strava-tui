@@ -9,6 +9,9 @@ import { rideDate } from "../../format.js";
 import { useRideDetail } from "../../hooks/useRideDetail.js";
 import { isIndoor } from "../../ride.js";
 import type { DetailService } from "../../sync/detail.js";
+import { GUTTER } from "../../render/chart.js";
+import { Charts } from "./Charts.js";
+import { type Axis, axisFor, buildChartData, cursorEnd, moveByColumns } from "./chartData.js";
 import { LAPS_OVERHEAD, Laps, type LapsView, splitsFor } from "./Laps.js";
 import { Overview } from "./Overview.js";
 import { Placeholder } from "./Placeholder.js";
@@ -19,7 +22,10 @@ export const RIDE_KEYS: KeyHelp = [
   ["1–6", "switch tab"],
   ["Tab / S-Tab", "next / previous tab"],
   ["j / ↓, k / ↑", "move in the table"],
-  ["g / G", "first / last row"],
+  ["g / G", "first / last row (chart start / end)"],
+  ["h / ←, l / →", "move the chart cursor"],
+  ["H / L", "move the chart cursor 10 columns"],
+  ["x", "charts against distance / time"],
   ["s", "laps / splits (Laps tab)"],
   ["r", "refetch this ride"],
   ["o", "open on strava.com"],
@@ -80,6 +86,16 @@ export function RideDetail(props: {
   const width = Math.max(20, props.size.columns - 2);
   const height = Math.max(4, props.size.rows - CHROME_ROWS);
   const { data, stream } = rd;
+  const summary = data?.ride;
+  const indoor = summary ? isIndoor(summary) : false;
+  const chart = useMemo(
+    () => (data && data.streamTypes.length > 0 ? buildChartData(stream, { indoor, units }) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `stream` is rebuilt with `data`
+    [data, stream, indoor, units],
+  );
+  // The chart cursor is a stream sample index, so it survives axis toggles and resizes (and the map can follow it).
+  const [cursor, setCursor] = useState<{ index: number; axis: Axis }>({ index: 0, axis: "distance" });
+  const [axisNote, setAxisNote] = useState(false);
   const splits = useMemo(
     () => (tab === "Laps" && lapsView === "splits" ? splitsFor({ ...rd, data, stream }, units) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `rd` is rebuilt every render; `data` and `stream` are what matter
@@ -116,7 +132,22 @@ export function RideDetail(props: {
       // `r` also starts a sync, through the global handler.
       else if (input === "r") void props.detail.load(props.id, { priority: "interactive", force: true }).catch(() => undefined);
       else if (input === "s" && tab === "Laps") setLapsView((v) => (v === "laps" ? "splits" : "laps"));
-      else if (table) {
+      else if (tab === "Charts") {
+        if (!chart) return;
+        const ax = axisFor(chart, cursor.axis);
+        const plotColumns = width - GUTTER;
+        const move = (n: number) => setCursor((c) => ({ ...c, index: moveByColumns(ax, c.index, n, plotColumns) }));
+        if (input === "h" || key.leftArrow) move(-1);
+        else if (input === "l" || key.rightArrow) move(1);
+        else if (input === "H") move(-10);
+        else if (input === "L") move(10);
+        else if (input === "g") setCursor((c) => ({ ...c, index: 0 }));
+        else if (input === "G") setCursor((c) => ({ ...c, index: cursorEnd(chart) }));
+        else if (input === "x") {
+          if (chart.axes.distance) setCursor((c) => ({ ...c, axis: c.axis === "distance" ? "time" : "distance" }));
+          else setAxisNote(true);
+        }
+      } else if (table) {
         const cur = sel[table.key].index;
         if (input === "j" || key.downArrow) moveTo(cur + 1);
         else if (input === "k" || key.upArrow) moveTo(cur - 1);
@@ -154,13 +185,24 @@ export function RideDetail(props: {
   let body: React.ReactNode;
   switch (tab) {
     case "Overview":
-      body = <Overview rd={rd} units={units} width={width} ftp={ftp} />;
+      body = <Overview rd={rd} units={units} width={width} height={height} ftp={ftp} chart={chart} />;
       break;
     case "Map":
       body = <Placeholder what="The route map" />;
       break;
     case "Charts":
-      body = <Placeholder what="Charts" />;
+      body = (
+        <Charts
+          rd={rd}
+          chart={chart}
+          axis={cursor.axis}
+          cursor={chart ? Math.min(cursor.index, chart.length - 1) : 0}
+          units={units}
+          width={width}
+          height={height}
+          axisNote={axisNote}
+        />
+      );
       break;
     case "Segments":
       body = <Segments rd={rd} units={units} width={width - 2} height={height} {...selFor("segments")} />;

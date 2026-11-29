@@ -1,4 +1,4 @@
-import type { Athlete, AthleteZones, DetailedActivity, SummaryActivity } from "../../src/api/types.js";
+import type { Athlete, AthleteZones, DetailedActivity, StreamSet, SummaryActivity } from "../../src/api/types.js";
 import { fakeFetch, json } from "./fakeFetch.js";
 import { activity, athlete } from "./fixtures.js";
 
@@ -41,6 +41,8 @@ export interface FakeStravaOptions {
   zones?: AthleteZones;
   /** Detail responses by activity id (default: the summary with no efforts or laps). */
   details?: Record<number, DetailedActivity>;
+  /** Stream sets by activity id, served in the `key_by_type=true` shape (default: none). */
+  streams?: Record<number, StreamSet>;
 }
 
 /**
@@ -71,7 +73,11 @@ export function fakeStrava(initial: SummaryActivity[], opts: FakeStravaOptions =
       state.detailCalls.push(url.pathname);
       const a = state.activities.find((x) => x.id === Number(detail[1]));
       if (!a) return json({ message: "Record Not Found" }, 404, headers());
-      return json(detail[2] ? {} : (state.details[a.id] ?? { ...a, segment_efforts: [], laps: [] }), 200, headers());
+      if (detail[2]) {
+        const set = opts.streams?.[a.id] ?? {};
+        return json(Object.fromEntries(Object.entries(set).map(([type, data]) => [type, { data }])), 200, headers());
+      }
+      return json((state.details[a.id] ?? { ...a, segment_efforts: [], laps: [] }), 200, headers());
     }
     if (url.pathname.endsWith("/athlete/activities")) {
       const q = url.searchParams;

@@ -84,7 +84,8 @@ describe("ride detail: navigation", () => {
     expect(frame(ui)).toContain("[2 Map]");
     expect(frame(ui)).toContain("isn't available yet");
     await press(ui, "3");
-    expect(frame(ui)).toContain("Charts isn't available yet");
+    expect(frame(ui)).toContain("[3 Charts]");
+    expect(frame(ui)).not.toContain("isn't available yet");
     ui.unmount();
   });
 
@@ -95,6 +96,8 @@ describe("ride detail: navigation", () => {
     await press(ui, "?");
     expect(frame(ui)).toContain("switch tab");
     expect(frame(ui)).toContain("laps / splits");
+    expect(frame(ui)).toContain("move the chart cursor");
+    expect(frame(ui)).toContain("charts against distance / time");
     expect(frame(ui)).toContain("sync with Strava now");
     ui.unmount();
   });

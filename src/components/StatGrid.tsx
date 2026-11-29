@@ -10,6 +10,9 @@ export interface Stat {
 const CELL_WIDTH = 24;
 const LABEL_WIDTH = 13;
 
+/** Rows the grid takes for `count` stats at `width`. */
+export const statGridRows = (count: number, width: number) => Math.ceil(count / Math.max(1, Math.floor(width / CELL_WIDTH)));
+
 /** Label/value pairs laid out in as many columns as fit. */
 export function StatGrid(props: { stats: readonly Stat[]; width: number }) {
   const perRow = Math.max(1, Math.floor(props.width / CELL_WIDTH));
