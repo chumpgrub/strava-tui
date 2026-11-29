@@ -3,9 +3,9 @@ schema: spec-driven
 context: |
   Product: strava-tui, a terminal UI for browsing the athlete's own Strava rides.
   Full plan and roadmap: PLAN.md at the repo root.
-  Tech stack: TypeScript (Node 20+), Ink + @inkjs/ui (React for the terminal),
-    SQLite via better-sqlite3, native fetch, @mapbox/polyline, tsx (dev), tsup (build),
-    vitest + ink-testing-library (tests).
+  Tech stack: TypeScript (Node 22.13+), Ink + @inkjs/ui (React for the terminal),
+    SQLite via the built-in node:sqlite (no native addon), native fetch,
+    @mapbox/polyline, tsx (dev), tsup (build), vitest + ink-testing-library (tests).
   Domain constraints:
     - Rides only (Ride, VirtualRide, GravelRide, MountainBikeRide, EBikeRide,
       EMountainBikeRide, Velomobile). Read-only access to Strava.
