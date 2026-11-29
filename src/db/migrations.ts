@@ -57,6 +57,23 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 2,
+    sql: `
+      ALTER TABLE activities ADD COLUMN pr_count INTEGER;
+      ALTER TABLE activities ADD COLUMN suffer_score REAL;
+      UPDATE activities SET
+        pr_count     = json_extract(raw_json, '$.pr_count'),
+        suffer_score = json_extract(raw_json, '$.suffer_score');
+
+      CREATE TABLE gear (
+        id         TEXT PRIMARY KEY,
+        name       TEXT NOT NULL,
+        retired    INTEGER NOT NULL DEFAULT 0,
+        fetched_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export function schemaVersion(db: DatabaseSync): number {

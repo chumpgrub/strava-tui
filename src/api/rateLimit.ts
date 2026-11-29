@@ -127,8 +127,12 @@ export class RateLimiter {
     }
     if (priority === "background") {
       const pair = budgetPair(snap);
-      if (pair && (ratio(pair.short) >= BUDGET_THRESHOLD || ratio(pair.daily) >= BUDGET_THRESHOLD)) {
-        throw new StravaError("budget_exhausted");
+      if (pair) {
+        const daily = ratio(pair.daily) >= BUDGET_THRESHOLD;
+        if (daily || ratio(pair.short) >= BUDGET_THRESHOLD) {
+          const now = this.clock();
+          throw new StravaError("budget_exhausted", { resetAt: daily ? nextUtcMidnight(now) : nextQuarterHour(now) });
+        }
       }
     }
   }

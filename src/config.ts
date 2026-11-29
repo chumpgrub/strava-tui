@@ -14,9 +14,14 @@ export interface Config {
     redirectPort: number;
   };
   units: Units;
+  sync: {
+    /** Minutes between background syncs in the TUI; 0 turns the timer off. */
+    intervalMinutes: number;
+  };
 }
 
 export const DEFAULT_REDIRECT_PORT = 8723;
+export const DEFAULT_SYNC_INTERVAL_MINUTES = 15;
 const UNITS: readonly Units[] = ["metric", "imperial"];
 
 type Table = Record<string, unknown>;
@@ -76,6 +81,7 @@ export function loadConfig(opts: { file: string; env?: Env }): Config {
     path: file,
     strava: { redirectPort: DEFAULT_REDIRECT_PORT },
     units: "metric",
+    sync: { intervalMinutes: DEFAULT_SYNC_INTERVAL_MINUTES },
   };
 
   if (doc.strava !== undefined) {
@@ -113,6 +119,18 @@ export function loadConfig(opts: { file: string; env?: Env }): Config {
       throw invalid(file, "units", `one of ${UNITS.map((u) => `"${u}"`).join(", ")}`);
     }
     config.units = doc.units as Units;
+  }
+
+  if (doc.sync !== undefined) {
+    if (!isTable(doc.sync)) throw invalid(file, "sync", "a table ([sync])");
+    const v = doc.sync.interval_minutes;
+    if (v !== undefined) {
+      const n = Number(v);
+      if (!isInteger(v) || !(n === 0 || (n >= 5 && n <= 1440))) {
+        throw invalid(file, "sync.interval_minutes", "0 (off), or an integer from 5 to 1440");
+      }
+      config.sync.intervalMinutes = n;
+    }
   }
 
   const envId = env.STRAVA_CLIENT_ID?.trim();

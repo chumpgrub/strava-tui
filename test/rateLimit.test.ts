@@ -67,6 +67,19 @@ describe("RateLimiter budget", () => {
     expect(() => rl.checkBudget("interactive")).not.toThrow();
   });
 
+  test("budget_exhausted carries the reset time of the exhausted window", () => {
+    const rl = new RateLimiter(clockAt("2026-11-28T10:07:00Z").clock);
+    rl.record(headers(["100,1000", "80,300"]));
+    expect(() => rl.checkBudget("background")).toThrowError(
+      expect.objectContaining({ kind: "budget_exhausted", resetAt: new Date("2026-11-28T10:15:00Z") }),
+    );
+    const daily = new RateLimiter(clockAt("2026-11-28T10:07:00Z").clock);
+    daily.record(headers(["100,1000", "5,850"]));
+    expect(() => daily.checkBudget("background")).toThrowError(
+      expect.objectContaining({ kind: "budget_exhausted", resetAt: new Date("2026-11-29T00:00:00Z") }),
+    );
+  });
+
   test("daily budget also counts", () => {
     const rl = new RateLimiter(clockAt("2026-11-28T10:01:00Z").clock);
     rl.record(headers(["100,1000", "5,800"]));

@@ -8,6 +8,18 @@ export interface Athlete {
   /** "feet" or "meters" */
   measurement_preference?: "feet" | "meters";
   ftp?: number | null;
+  /** Present on the detailed athlete (GET /athlete with profile:read_all). */
+  bikes?: SummaryGear[];
+  [key: string]: unknown;
+}
+
+export interface SummaryGear {
+  id: string;
+  name: string;
+  nickname?: string | null;
+  retired?: boolean;
+  primary?: boolean;
+  distance?: number;
   [key: string]: unknown;
 }
 
@@ -31,6 +43,11 @@ export interface SummaryActivity {
   trainer: boolean;
   gear_id?: string | null;
   map?: { id?: string; summary_polyline?: string | null };
+  pr_count?: number | null;
+  /** Strava's "relative effort" */
+  suffer_score?: number | null;
+  /** True when power came from a power meter rather than Strava's estimate. */
+  device_watts?: boolean;
   [key: string]: unknown;
 }
 

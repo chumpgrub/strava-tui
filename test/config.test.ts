@@ -28,6 +28,17 @@ describe("loadConfig", () => {
     expect(c.strava.redirectPort).toBe(DEFAULT_REDIRECT_PORT);
     expect(c.strava.clientId).toBeUndefined();
     expect(c.strava.clientSecret).toBeUndefined();
+    expect(c.sync.intervalMinutes).toBe(15);
+  });
+
+  test("sync.interval_minutes: 30 and 0 accepted, 2 rejected", () => {
+    expect(loadConfig({ file: withFile("[sync]\ninterval_minutes = 30\n"), env: {} }).sync.intervalMinutes).toBe(30);
+    expect(loadConfig({ file: withFile("[sync]\ninterval_minutes = 0\n"), env: {} }).sync.intervalMinutes).toBe(0);
+    const file = withFile("[sync]\ninterval_minutes = 2\n");
+    const err = loadError(file);
+    expect(err.key).toBe("sync.interval_minutes");
+    expect(err.message).toContain(file);
+    expect(err.message).toContain("0 (off), or an integer from 5 to 1440");
   });
 
   test("applies values from the file", () => {

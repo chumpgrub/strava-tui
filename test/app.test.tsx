@@ -16,7 +16,7 @@ describe("App", () => {
     s.repo.saveAthlete(athlete());
     const ui = render(<App services={s} />);
     expect(ui.lastFrame()).toContain("Ada Lovelace");
-    expect(ui.lastFrame()).toContain("Your rides will appear here");
+    expect(ui.lastFrame()).toMatch(/No rides cached yet|Syncing your rides/);
     ui.unmount();
   });
 

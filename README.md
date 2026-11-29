@@ -19,6 +19,9 @@ See [PLAN.md](PLAN.md) for the roadmap.
    ```toml
    units = "metric"          # or "imperial"
 
+   [sync]
+   interval_minutes = 15     # background sync while the TUI is open; 0 = off, else 5–1440
+
    [strava]
    client_id = "12345"
    client_secret = "your-client-secret"
@@ -46,9 +49,35 @@ See [PLAN.md](PLAN.md) for the roadmap.
 | `strava-tui auth` | Sign in to Strava |
 | `strava-tui auth status` | Show sign-in status, scopes and token expiry |
 | `strava-tui logout` | Sign out and revoke access |
+| `strava-tui sync` | Fetch new and changed rides, then exit (good for cron) |
+| `strava-tui sync --full` | Re-fetch all history and remove rides deleted on Strava |
 | `strava-tui --help` / `--version` | |
 
 Set `STRAVA_TUI_DEBUG=1` to print stack traces on errors.
+
+## Syncing
+
+The first sync pages through your whole Strava history (summaries only, about one API request per 200
+activities) and resumes where it left off if interrupted. After that, each sync re-checks the last 7 days,
+which picks up new rides, late uploads, renames and deletions in that window. Older edits or deletions need
+`strava-tui sync --full`. Inside the TUI, syncs run on launch, every `sync.interval_minutes`, and on `r`.
+Background syncing pauses at 80% of Strava's rate limit and resumes when the window resets.
+
+## Keys
+
+| Key | Feed | Ride view |
+|---|---|---|
+| `j` / `k`, `↓` / `↑` | Next / previous ride | |
+| `g` / `G` | First / last ride | |
+| `PgDn` / `PgUp` | One screen down / up | |
+| `Enter` | Open the selected ride | |
+| `/` | Search ride names (fuzzy); `Enter` keeps it, `Esc` clears it | |
+| `f` | Filters: date range, outdoor/indoor, bike, minimum distance | |
+| `Esc` | Clear the search | Back to the feed |
+| `o` | | Open the ride on strava.com |
+| `r` | Sync now | Sync now |
+| `?` | Help | Help |
+| `q` / `Ctrl+C` | Quit | Quit |
 
 ## Files
 

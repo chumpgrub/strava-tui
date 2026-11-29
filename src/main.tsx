@@ -3,10 +3,12 @@ import os from "node:os";
 import { parseArgs } from "node:util";
 import { render } from "ink";
 import { App } from "./app.js";
+import { StravaError } from "./api/errors.js";
 import { logout, runAuthFlow } from "./auth/flow.js";
 import { isAppError } from "./errors.js";
 import { relativeTime } from "./format.js";
 import { createServices, type ServiceDeps, type Services } from "./services.js";
+import { guessBackground, highlightFor, queryBackground } from "./terminal/background.js";
 
 export const USAGE = `Usage: strava-tui [command]
 
@@ -15,6 +17,8 @@ Commands:
   auth            Sign in to Strava (opens your browser)
   auth status     Show whether you're signed in
   logout          Sign out and revoke access
+  sync            Fetch new and changed rides from Strava, then exit
+  sync --full     Re-fetch all history and remove rides deleted on Strava
 
 Options:
   -h, --help      Show this help
@@ -37,11 +41,17 @@ export function version(): string {
   return pkg.version;
 }
 
-type Command = "tui" | "auth" | "auth-status" | "logout";
+type Command = "tui" | "auth" | "auth-status" | "logout" | "sync";
 
 function resolveCommand(positionals: string[]): Command | undefined {
   const key = positionals.join(" ");
-  const table: Record<string, Command> = { "": "tui", auth: "auth", "auth status": "auth-status", logout: "logout" };
+  const table: Record<string, Command> = {
+    "": "tui",
+    auth: "auth",
+    "auth status": "auth-status",
+    logout: "logout",
+    sync: "sync",
+  };
   return table[key];
 }
 
@@ -95,12 +105,58 @@ async function cmdLogout(s: Services, io: Io): Promise<number> {
   return 0;
 }
 
+const count = (n: number) => n.toLocaleString("en-US");
+
+async function cmdSync(s: Services, io: Io, full: boolean): Promise<number> {
+  if (!s.tokens.isSignedIn()) {
+    io.stderr(new StravaError("not_signed_in").message + "\n");
+    return 1;
+  }
+  // Also refreshes the cached bikes, and fails fast if the session is dead.
+  s.repo.saveAthlete(await s.client.getAthlete({ priority: "interactive" }));
+
+  let phase: string | undefined;
+  let printed = 0;
+  let base = 0;
+  const unsubscribe = s.sync.subscribe(() => {
+    const st = s.sync.getState();
+    if (st.status !== "syncing" || !st.phase) return;
+    if (st.phase !== phase) {
+      phase = st.phase;
+      base = st.pages;
+      printed = st.pages;
+    }
+    if (st.pages > printed) {
+      printed = st.pages;
+      io.stdout(`${phase} · page ${st.pages - base} · ${count(st.stored)} rides stored\n`);
+    }
+  });
+  try {
+    const r = await s.sync.run({ full, priority: "interactive" });
+    if (r.kind === "paused") {
+      io.stderr(`Sync paused to stay within the Strava rate limit; try again after ${r.until.toLocaleTimeString()}.\n`);
+      return 1;
+    }
+    const o = r.outcome;
+    io.stdout(
+      `${count(o.added)} new, ${count(o.updated)} updated, ${count(o.removed)} removed · ` +
+        `${count(s.repo.countActivities())} rides cached\n`,
+    );
+    return 0;
+  } finally {
+    unsubscribe();
+  }
+}
+
 async function cmdTui(s: Services, io: Io): Promise<number> {
   if (!io.isTTY) {
     io.stderr("strava-tui needs an interactive terminal. Run it directly in a terminal.\n");
     return 1;
   }
-  const app = render(<App services={s} />);
+  // Ask the terminal for its background before Ink takes over stdin, so the
+  // selected row can be a subtle shade of it.
+  const bg = (await queryBackground(process.stdin, process.stdout)) ?? guessBackground(process.env);
+  const app = render(<App services={s} theme={{ selectedBg: highlightFor(bg) }} />);
   await app.waitUntilExit();
   return 0;
 }
@@ -110,11 +166,16 @@ export async function main(argv: string[], io: Io, deps: ServiceDeps = {}): Prom
   const env = deps.env ?? process.env;
   const debug = env.STRAVA_TUI_DEBUG === "1";
 
-  let parsed: ReturnType<typeof parseArgs<{ options: { help: { type: "boolean"; short: "h" }; version: { type: "boolean"; short: "v" } }; allowPositionals: true }>>;
+  const options = {
+    help: { type: "boolean", short: "h" },
+    version: { type: "boolean", short: "v" },
+    full: { type: "boolean" },
+  } as const;
+  let parsed: ReturnType<typeof parseArgs<{ options: typeof options; allowPositionals: true }>>;
   try {
     parsed = parseArgs({
       args: argv,
-      options: { help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" } },
+      options,
       allowPositionals: true,
       strict: true,
     });
@@ -137,6 +198,10 @@ export async function main(argv: string[], io: Io, deps: ServiceDeps = {}): Prom
     io.stderr(`Unknown command: ${parsed.positionals.join(" ")}\n\n${USAGE}`);
     return 2;
   }
+  if (parsed.values.full && command !== "sync") {
+    io.stderr(`--full only applies to \`sync\`\n\n${USAGE}`);
+    return 2;
+  }
 
   let services: Services | undefined;
   try {
@@ -148,6 +213,8 @@ export async function main(argv: string[], io: Io, deps: ServiceDeps = {}): Prom
         return cmdAuthStatus(services, io);
       case "logout":
         return await cmdLogout(services, io);
+      case "sync":
+        return await cmdSync(services, io, parsed.values.full === true);
       case "tui":
         return await cmdTui(services, io);
     }

@@ -1,5 +1,5 @@
-import type { DatabaseSync } from "node:sqlite";
-import type { Athlete, SummaryActivity } from "../api/types.js";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
+import type { Athlete, SummaryActivity, SummaryGear } from "../api/types.js";
 
 export const RIDE_SPORT_TYPES: ReadonlySet<string> = new Set([
   "Ride",
@@ -44,13 +44,65 @@ export interface CachedActivity {
   trainer: boolean;
   gearId: string | null;
   summaryPolyline: string | null;
+  prCount: number | null;
+  sufferScore: number | null;
   raw: SummaryActivity;
   fetchedAt: string;
 }
 
-export type SaveResult = "saved" | "skipped";
+/** The lightweight per-ride fields the feed needs (no raw JSON). */
+export interface FeedRide {
+  id: number;
+  sportType: string;
+  name: string;
+  startDateUtc: string;
+  startDateLocal: string;
+  distanceM: number;
+  movingTimeS: number;
+  elevationGainM: number | null;
+  avgSpeedMps: number | null;
+  avgHr: number | null;
+  avgWatts: number | null;
+  trainer: boolean;
+  gearId: string | null;
+  prCount: number | null;
+  sufferScore: number | null;
+}
+
+export interface CachedGear {
+  id: string;
+  name: string;
+  retired: boolean;
+}
+
+export type SaveResult = "new" | "updated" | "skipped";
+
+export interface SaveCounts {
+  added: number;
+  updated: number;
+  skipped: number;
+}
 
 type Row = Record<string, unknown>;
+
+/** One feed-query row, in column order, as node:sqlite returns it with `setReturnArrays`. */
+type FeedTuple = [
+  id: number,
+  sportType: string,
+  name: string,
+  startDateUtc: string,
+  startDateLocal: string,
+  distanceM: number,
+  movingTimeS: number,
+  elevationGainM: number | null,
+  avgSpeedMps: number | null,
+  avgHr: number | null,
+  avgWatts: number | null,
+  trainer: number,
+  gearId: string | null,
+  prCount: number | null,
+  sufferScore: number | null,
+];
 
 const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
 const str = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
@@ -65,7 +117,29 @@ export class Repo {
     return this.now().toISOString();
   }
 
+  /** Run `fn` atomically. Nested calls join the outer transaction. */
+  transaction<T>(fn: () => T): T {
+    if (this.db.isTransaction) return fn();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (err) {
+      if (this.db.isTransaction) this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
+  /** Save the athlete and, when the payload lists bikes, replace the cached bikes. */
   saveAthlete(a: Athlete): void {
+    this.transaction(() => {
+      this.writeAthlete(a);
+      if (Array.isArray(a.bikes)) this.replaceGear(a.bikes);
+    });
+  }
+
+  private writeAthlete(a: Athlete): void {
     this.db
       .prepare(
         `INSERT INTO athlete (id, firstname, lastname, measurement_pref, ftp, raw_json, fetched_at)
@@ -76,6 +150,26 @@ export class Repo {
            raw_json = excluded.raw_json, fetched_at = excluded.fetched_at`,
       )
       .run(a.id, a.firstname, a.lastname, a.measurement_preference ?? null, a.ftp ?? null, JSON.stringify(a), this.ts());
+  }
+
+  private replaceGear(bikes: SummaryGear[]): void {
+    const ts = this.ts();
+    const upsert = this.db.prepare(
+      `INSERT INTO gear (id, name, retired, fetched_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET name = excluded.name, retired = excluded.retired, fetched_at = excluded.fetched_at`,
+    );
+    for (const b of bikes) {
+      const name = (b.nickname || b.name || b.id).trim();
+      upsert.run(b.id, name, b.retired ? 1 : 0, ts);
+    }
+    this.db
+      .prepare("DELETE FROM gear WHERE id NOT IN (SELECT value FROM json_each(?))")
+      .run(JSON.stringify(bikes.map((b) => b.id)));
+  }
+
+  listGear(): CachedGear[] {
+    const rows = this.db.prepare("SELECT id, name, retired FROM gear ORDER BY retired, name").all() as Row[];
+    return rows.map((r) => ({ id: String(r.id), name: String(r.name), retired: Number(r.retired) === 1 }));
   }
 
   /** The cached athlete; when an id is given, only that athlete. */
@@ -100,13 +194,15 @@ export class Repo {
   /** Insert or update a ride summary. Non-ride sport types are skipped. */
   upsertActivity(a: SummaryActivity): SaveResult {
     if (!isRide(a.sport_type)) return "skipped";
+    const exists = this.db.prepare("SELECT 1 FROM activities WHERE id = ?").get(a.id) !== undefined;
     this.db
       .prepare(
         `INSERT INTO activities (
            id, sport_type, name, start_date_utc, start_date_local, distance_m, moving_time_s,
            elapsed_time_s, elevation_gain_m, avg_speed_mps, max_speed_mps, avg_hr, max_hr,
-           avg_watts, weighted_avg_watts, trainer, gear_id, summary_polyline, raw_json, fetched_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           avg_watts, weighted_avg_watts, trainer, gear_id, summary_polyline, pr_count, suffer_score,
+           raw_json, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            sport_type = excluded.sport_type, name = excluded.name,
            start_date_utc = excluded.start_date_utc, start_date_local = excluded.start_date_local,
@@ -116,6 +212,7 @@ export class Repo {
            avg_hr = excluded.avg_hr, max_hr = excluded.max_hr, avg_watts = excluded.avg_watts,
            weighted_avg_watts = excluded.weighted_avg_watts, trainer = excluded.trainer,
            gear_id = excluded.gear_id, summary_polyline = excluded.summary_polyline,
+           pr_count = excluded.pr_count, suffer_score = excluded.suffer_score,
            raw_json = excluded.raw_json, fetched_at = excluded.fetched_at`,
       )
       .run(
@@ -137,10 +234,90 @@ export class Repo {
         a.trainer ? 1 : 0,
         a.gear_id ?? null,
         a.map?.summary_polyline ?? null,
+        a.pr_count ?? null,
+        a.suffer_score ?? null,
         JSON.stringify(a),
         this.ts(),
       );
-    return "saved";
+    return exists ? "updated" : "new";
+  }
+
+  /** Upsert a page of activities in one transaction. */
+  upsertActivities(list: readonly SummaryActivity[]): SaveCounts {
+    return this.transaction(() => {
+      const counts: SaveCounts = { added: 0, updated: 0, skipped: 0 };
+      for (const a of list) {
+        const r = this.upsertActivity(a);
+        if (r === "new") counts.added++;
+        else if (r === "updated") counts.updated++;
+        else counts.skipped++;
+      }
+      return counts;
+    });
+  }
+
+  private feedStatement?: StatementSync;
+
+  /**
+   * All cached rides, newest first, with only the fields the feed shows. This is
+   * a hot path (the feed re-reads every ride after each sync page), so it reuses
+   * one statement and reads rows as arrays rather than keyed objects.
+   */
+  listFeedRides(): FeedRide[] {
+    if (!this.feedStatement) {
+      this.feedStatement = this.db.prepare(
+        `SELECT id, sport_type, name, start_date_utc, start_date_local, distance_m, moving_time_s,
+                elevation_gain_m, avg_speed_mps, avg_hr, avg_watts, trainer, gear_id, pr_count, suffer_score
+         FROM activities ORDER BY start_date_utc DESC, id DESC`,
+      );
+      this.feedStatement.setReturnArrays(true);
+    }
+    const rows = this.feedStatement.all() as unknown as FeedTuple[];
+    return rows.map((t) => ({
+      id: t[0],
+      sportType: t[1],
+      name: t[2],
+      startDateUtc: t[3],
+      startDateLocal: t[4],
+      distanceM: t[5],
+      movingTimeS: t[6],
+      elevationGainM: t[7],
+      avgSpeedMps: t[8],
+      avgHr: t[9],
+      avgWatts: t[10],
+      trainer: t[11] === 1,
+      gearId: t[12],
+      prCount: t[13],
+      sufferScore: t[14],
+    }));
+  }
+
+  /** Start time (UTC ISO) of the most recent cached ride. */
+  latestStartUtc(): string | undefined {
+    const row = this.db.prepare("SELECT start_date_utc FROM activities ORDER BY start_date_utc DESC LIMIT 1").get() as
+      | Row
+      | undefined;
+    return row ? String(row.start_date_utc) : undefined;
+  }
+
+  deleteRide(id: number): boolean {
+    return Number(this.db.prepare("DELETE FROM activities WHERE id = ?").run(id).changes) > 0;
+  }
+
+  /**
+   * Remove every ride that started after `fromUtc` (or any time, when null) and
+   * whose id is not in `keepIds`. Returns how many were removed.
+   */
+  deleteRidesInWindow(fromUtc: string | null, keepIds: Iterable<number>): number {
+    const keep = JSON.stringify([...keepIds]);
+    const res = this.db
+      .prepare(
+        `DELETE FROM activities
+         WHERE (?1 IS NULL OR julianday(start_date_utc) > julianday(?1))
+           AND id NOT IN (SELECT value FROM json_each(?2))`,
+      )
+      .run(fromUtc, keep);
+    return Number(res.changes);
   }
 
   getActivity(id: number): CachedActivity | undefined {
@@ -165,6 +342,8 @@ export class Repo {
       trainer: Number(row.trainer) === 1,
       gearId: str(row.gear_id),
       summaryPolyline: str(row.summary_polyline),
+      prCount: num(row.pr_count),
+      sufferScore: num(row.suffer_score),
       raw: JSON.parse(String(row.raw_json)) as SummaryActivity,
       fetchedAt: String(row.fetched_at),
     };

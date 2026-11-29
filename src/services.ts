@@ -11,6 +11,8 @@ import { type Config, loadConfig } from "./config.js";
 import { openDatabase } from "./db/open.js";
 import { Repo } from "./db/repo.js";
 import { type Env, ensureDirs, type Paths, resolvePaths } from "./paths.js";
+import { SyncEngine } from "./sync/engine.js";
+import { SyncScheduler, type Timers } from "./sync/scheduler.js";
 
 export interface ServiceDeps {
   env?: Env;
@@ -20,6 +22,8 @@ export interface ServiceDeps {
   openBrowser?: OpenBrowser;
   /** Retry backoff sleep (tests pass a no-op). */
   sleep?: (ms: number) => Promise<void>;
+  /** Scheduler timers (tests pass fakes). */
+  timers?: Timers;
 }
 
 export interface Services {
@@ -31,6 +35,8 @@ export interface Services {
   tokens: TokenManager;
   limiter: RateLimiter;
   client: StravaClient;
+  sync: SyncEngine;
+  scheduler: SyncScheduler;
   fetch: FetchFn;
   clock: Clock;
   openBrowser: OpenBrowser;
@@ -61,6 +67,13 @@ export function createServices(deps: ServiceDeps = {}): Services {
     save: (json) => repo.saveApiUsage(json),
   });
   const client = new StravaClient({ tokens, limiter, fetch: fetchFn, sleep: deps.sleep });
+  const sync = new SyncEngine({ repo, client, clock });
+  const scheduler = new SyncScheduler({
+    engine: sync,
+    intervalMinutes: config.sync.intervalMinutes,
+    clock,
+    timers: deps.timers,
+  });
 
   return {
     paths,
@@ -71,9 +84,14 @@ export function createServices(deps: ServiceDeps = {}): Services {
     tokens,
     limiter,
     client,
+    sync,
+    scheduler,
     fetch: fetchFn,
     clock,
     openBrowser: deps.openBrowser ?? ((url) => open(url)),
-    close: () => db.close(),
+    close: () => {
+      scheduler.stop();
+      db.close();
+    },
   };
 }

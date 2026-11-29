@@ -73,8 +73,8 @@ describe("Repo", () => {
 
   test("upsert does not duplicate", () => {
     const r = repo();
-    expect(r.upsertActivity(activity({ name: "First" }))).toBe("saved");
-    expect(r.upsertActivity(activity({ name: "Second" }))).toBe("saved");
+    expect(r.upsertActivity(activity({ name: "First" }))).toBe("new");
+    expect(r.upsertActivity(activity({ name: "Second" }))).toBe("updated");
     expect(r.countActivities()).toBe(1);
     expect(r.getActivity(123)?.name).toBe("Second");
   });
@@ -98,7 +98,7 @@ describe("Repo", () => {
 
   test("virtual ride stored with the trainer flag", () => {
     const r = repo();
-    expect(r.upsertActivity(activity({ id: 7, sport_type: "VirtualRide", trainer: true, average_watts: 210 }))).toBe("saved");
+    expect(r.upsertActivity(activity({ id: 7, sport_type: "VirtualRide", trainer: true, average_watts: 210 }))).toBe("new");
     const v = r.getActivity(7)!;
     expect(v.trainer).toBe(true);
     expect(v.avgWatts).toBe(210);
@@ -117,5 +117,87 @@ describe("Repo", () => {
     expect(r.loadApiUsage()).toBeUndefined();
     r.saveApiUsage('{"x":1}');
     expect(r.loadApiUsage()).toBe('{"x":1}');
+  });
+
+  test("upsertActivities counts new, updated and skipped; stores PR count and relative effort", () => {
+    const r = repo();
+    r.upsertActivity(activity({ id: 1 }));
+    const counts = r.upsertActivities([
+      activity({ id: 1, name: "Renamed" }),
+      activity({ id: 2, pr_count: 3, suffer_score: 41 }),
+      activity({ id: 3, sport_type: "Run" }),
+    ]);
+    expect(counts).toEqual({ added: 1, updated: 1, skipped: 1 });
+    expect(r.getActivity(2)?.prCount).toBe(3);
+    expect(r.getActivity(2)?.sufferScore).toBe(41);
+  });
+
+  test("bikes are replaced from the athlete payload", () => {
+    const r = repo();
+    r.saveAthlete(athlete({ bikes: [{ id: "B1", name: "Tarmac" }, { id: "B2", name: "Old steel", retired: true }] }));
+    expect(r.listGear().map((g) => g.id).sort()).toEqual(["B1", "B2"]);
+    r.saveAthlete(athlete({ bikes: [{ id: "B1", name: "Tarmac SL8" }, { id: "B3", name: "Gravel" }] }));
+    const gear = r.listGear();
+    expect(gear.map((g) => g.id).sort()).toEqual(["B1", "B3"]);
+    expect(gear.find((g) => g.id === "B1")?.name).toBe("Tarmac SL8");
+    // an athlete payload without bikes leaves the cache alone
+    r.saveAthlete(athlete());
+    expect(r.listGear()).toHaveLength(2);
+  });
+
+  test("feed listing is newest first, latestStartUtc tracks it", () => {
+    const r = repo();
+    expect(r.latestStartUtc()).toBeUndefined();
+    r.upsertActivity(activity({ id: 1, start_date: "2026-11-01T08:00:00Z" }));
+    r.upsertActivity(activity({ id: 2, start_date: "2026-11-20T08:00:00Z" }));
+    r.upsertActivity(activity({ id: 3, start_date: "2026-11-05T08:00:00Z" }));
+    expect(r.listFeedRides().map((x) => x.id)).toEqual([2, 3, 1]);
+    expect(r.latestStartUtc()).toBe("2026-11-20T08:00:00Z");
+  });
+
+  test("deleteRidesInWindow removes only unkept rides inside the window", () => {
+    const r = repo();
+    r.upsertActivity(activity({ id: 1, start_date: "2026-11-21T08:00:00Z" }));
+    r.upsertActivity(activity({ id: 2, start_date: "2026-11-22T08:00:00Z" }));
+    r.upsertActivity(activity({ id: 3, start_date: "2026-11-23T08:00:00Z" }));
+    r.upsertActivity(activity({ id: 4, start_date: "2026-11-01T08:00:00Z" }));
+    expect(r.deleteRidesInWindow("2026-11-20T00:00:00.000Z", [1, 3])).toBe(1);
+    expect(r.listFeedRides().map((x) => x.id)).toEqual([3, 1, 4]);
+    expect(r.deleteRidesInWindow(null, [3])).toBe(2);
+    expect(r.listFeedRides().map((x) => x.id)).toEqual([3]);
+    expect(r.deleteRide(3)).toBe(true);
+    expect(r.countActivities()).toBe(0);
+  });
+
+  test("listFeedRides handles 10,000 rides in under 200 ms", () => {
+    const r = repo();
+    const base = Date.parse("2020-01-01T00:00:00Z");
+    r.upsertActivities(
+      Array.from({ length: 10_000 }, (_, i) =>
+        activity({ id: i + 1, start_date: new Date(base + i * 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z") }),
+      ),
+    );
+    const t0 = performance.now();
+    const rows = r.listFeedRides();
+    const ms = performance.now() - t0;
+    expect(rows).toHaveLength(10_000);
+    expect(ms).toBeLessThan(200);
+  });
+});
+
+describe("migration 2", () => {
+  test("upgrade from v1 fills PR count and relative effort from raw JSON", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db, MIGRATIONS.slice(0, 1));
+    const raw = activity({ id: 5, pr_count: 3, suffer_score: 41 });
+    db.prepare(
+      `INSERT INTO activities (id, sport_type, name, start_date_utc, start_date_local, distance_m, moving_time_s,
+         elapsed_time_s, trainer, raw_json, fetched_at) VALUES (5, 'Ride', 'x', ?, ?, 1, 1, 1, 0, ?, ?)`,
+    ).run(raw.start_date, raw.start_date_local, JSON.stringify(raw), "2026-01-01T00:00:00Z");
+    runMigrations(db);
+    const a = new Repo(db).getActivity(5)!;
+    expect(a.prCount).toBe(3);
+    expect(a.sufferScore).toBe(41);
+    expect(tables(db)).toContain("gear");
   });
 });

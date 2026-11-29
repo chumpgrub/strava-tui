@@ -33,7 +33,7 @@ function tokens(over: Partial<StoredTokens> = {}): StoredTokens {
 const creds = () => ({ clientId: "123", clientSecret: "shh" });
 
 function config(over: Partial<Config["strava"]> = {}): Config {
-  return { path: "/x/config.toml", units: "metric", strava: { clientId: "123", clientSecret: "shh", redirectPort: 0, ...over } };
+  return { path: "/x/config.toml", units: "metric", strava: { clientId: "123", clientSecret: "shh", redirectPort: 0, ...over }, sync: { intervalMinutes: 15 } };
 }
 
 describe("TokenStore", () => {

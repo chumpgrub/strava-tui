@@ -1,11 +1,19 @@
 import { Spinner } from "@inkjs/ui";
 import { Box, Text, useApp, useInput } from "ink";
-import { createContext, useContext, useState } from "react";
-import { HelpOverlay } from "./components/HelpOverlay.js";
+import { createContext, useContext, useEffect, useState } from "react";
+import { HelpOverlay, type KeyHelp } from "./components/HelpOverlay.js";
 import { StatusBar } from "./components/StatusBar.js";
+import { INITIAL_FEED_STATE, type FeedUiState } from "./feed/state.js";
+import { FocusContext, useFocusState } from "./focus.js";
 import { useAthlete } from "./hooks/useAthlete.js";
+import { useFeedRides } from "./hooks/useFeedRides.js";
 import { useRateLimit } from "./hooks/useRateLimit.js";
+import { useSync } from "./hooks/useSync.js";
+import { useTerminalSize } from "./hooks/useTerminalSize.js";
+import { FEED_KEYS, Feed } from "./screens/Feed.js";
+import { RIDE_KEYS, RidePlaceholder } from "./screens/RidePlaceholder.js";
 import type { Services } from "./services.js";
+import { DEFAULT_THEME, type Theme, ThemeContext } from "./theme.js";
 
 export const ServicesContext = createContext<Services | null>(null);
 
@@ -14,6 +22,8 @@ export function useServices(): Services {
   if (!s) throw new Error("ServicesContext missing");
   return s;
 }
+
+export type Screen = { kind: "feed" } | { kind: "ride"; id: number };
 
 function Header(props: { name?: string; loading: boolean }) {
   return (
@@ -27,14 +37,67 @@ function Header(props: { name?: string; loading: boolean }) {
   );
 }
 
-function SignedInShell() {
+interface ShellProps {
+  stack: Screen[];
+  push: (s: Screen) => void;
+  pop: () => void;
+  feed: FeedUiState;
+  setFeed: (update: (s: FeedUiState) => FeedUiState) => void;
+}
+
+function SignedInShell(props: ShellProps) {
   const services = useServices();
+  const focus = useFocusState();
   const athlete = useAthlete(services);
   const usage = useRateLimit(services.limiter, services.clock);
+  const sync = useSync(services.sync);
+  const size = useTerminalSize();
+  // Re-read the cache when a sync changes rides, or the athlete (bikes) is refreshed.
+  const { rides, gear } = useFeedRides(services.repo, `${sync.dataVersion}:${athlete.athlete?.id ?? ""}:${athlete.loading}`);
   const name = athlete.athlete && `${athlete.athlete.firstname} ${athlete.athlete.lastname}`.trim();
+  const now = services.clock();
+
+  useEffect(() => {
+    services.scheduler.launch();
+  }, [services]);
+
+  const top = props.stack[props.stack.length - 1]!;
+  const active = !focus.helpOpen;
+  const units = services.config.units;
+  const screenKeys: [string, KeyHelp] = top.kind === "feed" ? ["Feed", FEED_KEYS] : ["Ride", RIDE_KEYS];
+
   return (
-    <Layout header={<Header name={name} loading={athlete.loading} />} footer={<StatusBar usage={usage} offline={athlete.offline} error={athlete.error} />}>
-      <Text dimColor>Your rides will appear here.</Text>
+    <Layout
+      header={<Header name={name} loading={athlete.loading} />}
+      footer={<StatusBar usage={usage} offline={athlete.offline} error={athlete.error} sync={sync} now={now} />}
+      screenKeys={screenKeys}
+    >
+      {top.kind === "feed" ? (
+        <Feed
+          rides={rides}
+          gear={gear}
+          units={units}
+          now={now}
+          size={size}
+          sync={sync}
+          backfillComplete={services.sync.isBackfillComplete()}
+          state={props.feed}
+          setState={props.setFeed}
+          onOpen={(id) => props.push({ kind: "ride", id })}
+          isActive={active}
+        />
+      ) : (
+        <RidePlaceholder
+          id={top.id}
+          repo={services.repo}
+          gear={gear}
+          units={units}
+          now={now}
+          openBrowser={services.openBrowser}
+          onBack={props.pop}
+          isActive={active}
+        />
+      )}
     </Layout>
   );
 }
@@ -52,36 +115,63 @@ function SignedOutShell() {
   );
 }
 
-const HelpContext = createContext(false);
-
-function Layout(props: { header: React.ReactNode; footer: React.ReactNode; children: React.ReactNode }) {
-  const help = useContext(HelpContext);
+function Layout(props: {
+  header: React.ReactNode;
+  footer: React.ReactNode;
+  children: React.ReactNode;
+  screenKeys?: [string, KeyHelp];
+}) {
+  const { helpOpen } = useFocusState();
   return (
     <Box flexDirection="column">
       {props.header}
       <Box flexDirection="column" paddingX={1} paddingY={1} minHeight={5}>
-        {help ? <HelpOverlay /> : props.children}
+        {helpOpen ? <HelpOverlay screenTitle={props.screenKeys?.[0]} screenKeys={props.screenKeys?.[1]} /> : props.children}
       </Box>
       {props.footer}
     </Box>
   );
 }
 
-export function App(props: { services: Services }) {
+export function App(props: { services: Services; theme?: Theme }) {
   const { exit } = useApp();
   const [help, setHelp] = useState(false);
   // Decided once at startup: a signed-out shell must not touch the API.
   const [signedIn] = useState(() => props.services.tokens.isSignedIn());
+  const [stack, setStack] = useState<Screen[]>([{ kind: "feed" }]);
+  const [feed, setFeed] = useState<FeedUiState>(INITIAL_FEED_STATE);
 
-  useInput((input, key) => {
-    if (input === "q") exit();
-    else if (input === "?") setHelp((h) => !h);
-    else if (key.escape) setHelp(false);
-  });
+  const top = stack[stack.length - 1]!;
+  // While search or the filter form is open, keys belong to the input.
+  const inputFocused = signedIn && top.kind === "feed" && (feed.searchOpen || feed.panelOpen);
+
+  useInput(
+    (input, key) => {
+      if (input === "q") exit();
+      else if (input === "?") setHelp((h) => !h);
+      else if (key.escape) setHelp(false);
+      else if (input === "r" && signedIn) props.services.scheduler.manual();
+    },
+    { isActive: !inputFocused },
+  );
 
   return (
     <ServicesContext.Provider value={props.services}>
-      <HelpContext.Provider value={help}>{signedIn ? <SignedInShell /> : <SignedOutShell />}</HelpContext.Provider>
+      <ThemeContext.Provider value={props.theme ?? DEFAULT_THEME}>
+      <FocusContext.Provider value={{ inputFocused, helpOpen: help }}>
+        {signedIn ? (
+          <SignedInShell
+            stack={stack}
+            push={(s) => setStack((st) => [...st, s])}
+            pop={() => setStack((st) => (st.length > 1 ? st.slice(0, -1) : st))}
+            feed={feed}
+            setFeed={setFeed}
+          />
+        ) : (
+          <SignedOutShell />
+        )}
+      </FocusContext.Provider>
+      </ThemeContext.Provider>
     </ServicesContext.Provider>
   );
 }
