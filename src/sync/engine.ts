@@ -89,6 +89,11 @@ export class SyncEngine {
     return this.running;
   }
 
+  /** Tell views that cached rides changed outside a sync (e.g. a ride found deleted). */
+  notifyRidesChanged(): void {
+    this.set({ dataVersion: this.state.dataVersion + 1 });
+  }
+
   isBackfillComplete(): boolean {
     return this.deps.repo.getSyncState(KEY_BACKFILL_COMPLETE) === "1";
   }

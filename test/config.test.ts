@@ -29,6 +29,18 @@ describe("loadConfig", () => {
     expect(c.strava.clientId).toBeUndefined();
     expect(c.strava.clientSecret).toBeUndefined();
     expect(c.sync.intervalMinutes).toBe(15);
+    expect(c.ftp).toBeUndefined();
+  });
+
+  test("ftp: 255 accepted, 20 and non-integers rejected", () => {
+    expect(loadConfig({ file: withFile("ftp = 255\n"), env: {} }).ftp).toBe(255);
+    for (const bad of ["ftp = 20\n", "ftp = 1001\n", "ftp = 250.5\n", 'ftp = "250"\n']) {
+      const file = withFile(bad);
+      const err = loadError(file);
+      expect(err.key).toBe("ftp");
+      expect(err.message).toContain(file);
+      expect(err.message).toContain("50 to 1000");
+    }
   });
 
   test("sync.interval_minutes: 30 and 0 accepted, 2 rejected", () => {

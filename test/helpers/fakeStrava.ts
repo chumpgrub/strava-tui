@@ -1,4 +1,4 @@
-import type { Athlete, SummaryActivity } from "../../src/api/types.js";
+import type { Athlete, AthleteZones, DetailedActivity, SummaryActivity } from "../../src/api/types.js";
 import { fakeFetch, json } from "./fakeFetch.js";
 import { activity, athlete } from "./fixtures.js";
 
@@ -38,6 +38,9 @@ export interface FakeStravaOptions {
   /** Return a Response (or throw) to fail a list call; undefined lets it through. */
   fail?: (call: ListCall, n: number) => Response | undefined;
   athlete?: Athlete;
+  zones?: AthleteZones;
+  /** Detail responses by activity id (default: the summary with no efforts or laps). */
+  details?: Record<number, DetailedActivity>;
 }
 
 /**
@@ -48,9 +51,13 @@ export function fakeStrava(initial: SummaryActivity[], opts: FakeStravaOptions =
   const state = {
     activities: [...initial],
     calls: [] as ListCall[],
+    /** Paths of activity detail and streams requests. */
+    detailCalls: [] as string[],
     usage: opts.usage ?? ([1, 1] as [number, number]),
     fail: opts.fail,
     athlete: opts.athlete ?? athlete(),
+    details: { ...(opts.details ?? {}) } as Record<number, DetailedActivity>,
+    zones: opts.zones ?? ({ heart_rate: { zones: [] } } as AthleteZones),
   };
   const headers = () => ({
     "X-ReadRateLimit-Limit": "100,1000",
@@ -58,6 +65,14 @@ export function fakeStrava(initial: SummaryActivity[], opts: FakeStravaOptions =
   });
   const fetch = fakeFetch((url) => {
     if (url.pathname.endsWith("/athlete")) return json(state.athlete, 200, headers());
+    if (url.pathname.endsWith("/athlete/zones")) return json(state.zones, 200, headers());
+    const detail = /\/activities\/(\d+)(\/streams)?$/.exec(url.pathname);
+    if (detail) {
+      state.detailCalls.push(url.pathname);
+      const a = state.activities.find((x) => x.id === Number(detail[1]));
+      if (!a) return json({ message: "Record Not Found" }, 404, headers());
+      return json(detail[2] ? {} : (state.details[a.id] ?? { ...a, segment_efforts: [], laps: [] }), 200, headers());
+    }
     if (url.pathname.endsWith("/athlete/activities")) {
       const q = url.searchParams;
       const call: ListCall = {

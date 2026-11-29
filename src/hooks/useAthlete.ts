@@ -23,6 +23,11 @@ export function useAthlete(services: Pick<Services, "repo" | "client" | "tokenSt
 
   useEffect(() => {
     let cancelled = false;
+    // Zones are independent: a failure keeps the cached ones and doesn't mark the athlete offline.
+    services.client
+      .getZones({ priority: "interactive" })
+      .then((z) => services.repo.saveZones(z))
+      .catch(() => undefined);
     services.client
       .getAthlete({ priority: "interactive" })
       .then((a) => {

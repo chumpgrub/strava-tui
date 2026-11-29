@@ -125,3 +125,58 @@ describe("StravaClient", () => {
     expect(t.f).not.toHaveBeenCalled();
   });
 });
+
+describe("StravaClient detail endpoints", () => {
+  test("activity detail asks for all efforts", async () => {
+    const t = setup((url) => {
+      expect(url.pathname).toBe("/api/v3/activities/123");
+      expect(url.searchParams.get("include_all_efforts")).toBe("true");
+      return json({ ...activity(), segment_efforts: [], laps: [] }, 200, RL);
+    });
+    const d = await t.client.getActivity(123);
+    expect(d.id).toBe(123);
+    expect(d.laps).toEqual([]);
+  });
+
+  test("IDs too large for a JS number are kept exactly, as strings", async () => {
+    const body = '{"id":123,"segment_efforts":[{"id":3562244551541219329,"segment":{"id":614}}],"laps":[{"id":12,"lap_index":1}]}';
+    const t = setup(() => new Response(body, { status: 200, headers: { "content-type": "application/json", ...RL } }));
+    const d = await t.client.getActivity(123);
+    expect(d.id).toBe(123);
+    expect(d.segment_efforts?.[0]!.id).toBe("3562244551541219329");
+    expect(d.segment_efforts?.[0]!.segment.id).toBe(614);
+    expect(d.laps?.[0]!.id).toBe(12);
+  });
+
+  test("streams are keyed by type and missing types are omitted", async () => {
+    const t = setup((url) => {
+      expect(url.pathname).toBe("/api/v3/activities/123/streams");
+      expect(url.searchParams.get("keys")).toBe("time,heartrate,watts");
+      expect(url.searchParams.get("key_by_type")).toBe("true");
+      return json(
+        {
+          time: { data: [0, 1, 2], series_type: "distance", original_size: 3, resolution: "high" },
+          heartrate: { data: [100, 101, 102] },
+        },
+        200,
+        RL,
+      );
+    });
+    const s = await t.client.getActivityStreams(123, ["time", "heartrate", "watts"]);
+    expect(s).toEqual({ time: [0, 1, 2], heartrate: [100, 101, 102] });
+    expect("watts" in s).toBe(false);
+  });
+
+  test("zones, with priority passed through to the budget check", async () => {
+    const t = setup((url) => {
+      if (url.pathname.endsWith("/athlete")) return json(athlete(), 200, { "X-ReadRateLimit-Limit": "100,1000", "X-ReadRateLimit-Usage": "85,300" });
+      expect(url.pathname).toBe("/api/v3/athlete/zones");
+      return json({ heart_rate: { custom_zones: false, zones: [{ min: 0, max: 120 }, { min: 120, max: -1 }] } }, 200, RL);
+    });
+    await t.client.getAthlete();
+    expect(isStravaError(await failure(t.client.getZones({ priority: "background" })), "budget_exhausted")).toBe(true);
+    expect(isStravaError(await failure(t.client.getActivity(1, { priority: "background" })), "budget_exhausted")).toBe(true);
+    const z = await t.client.getZones({ priority: "interactive" });
+    expect(z.heart_rate?.zones).toHaveLength(2);
+  });
+});

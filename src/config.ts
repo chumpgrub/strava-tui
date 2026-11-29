@@ -18,6 +18,8 @@ export interface Config {
     /** Minutes between background syncs in the TUI; 0 turns the timer off. */
     intervalMinutes: number;
   };
+  /** FTP override in watts; when unset, Strava's FTP is used. */
+  ftp?: number;
 }
 
 export const DEFAULT_REDIRECT_PORT = 8723;
@@ -131,6 +133,14 @@ export function loadConfig(opts: { file: string; env?: Env }): Config {
       }
       config.sync.intervalMinutes = n;
     }
+  }
+
+  if (doc.ftp !== undefined) {
+    const n = Number(doc.ftp);
+    if (!isInteger(doc.ftp) || n < 50 || n > 1000) {
+      throw invalid(file, "ftp", "an integer from 50 to 1000 (watts)");
+    }
+    config.ftp = n;
   }
 
   const envId = env.STRAVA_CLIENT_ID?.trim();

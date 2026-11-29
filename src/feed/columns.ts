@@ -1,7 +1,7 @@
 import type { Units } from "../config.js";
 import type { FeedRide } from "../db/repo.js";
 import { distance, duration, elevation, grouped, rideDate, speed } from "../format.js";
-import { isIndoor } from "./filter.js";
+import { isIndoor } from "../ride.js";
 
 export type ColumnId =
   | "date"

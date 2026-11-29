@@ -74,6 +74,93 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    // Segment effort IDs exceed 2^53, so they can't be an INTEGER key read back
+    // as a JS number: key efforts by their position in the ride and keep the ID as text.
+    version: 4,
+    sql: `
+      DROP TABLE segment_efforts;
+      CREATE TABLE segment_efforts (
+        activity_id      INTEGER NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+        effort_index     INTEGER NOT NULL,
+        id               TEXT NOT NULL,
+        segment_id       INTEGER NOT NULL,
+        name             TEXT NOT NULL,
+        start_index      INTEGER,
+        end_index        INTEGER,
+        distance_m       REAL,
+        avg_grade        REAL,
+        elapsed_time_s   INTEGER,
+        moving_time_s    INTEGER,
+        avg_hr           REAL,
+        avg_watts        REAL,
+        pr_rank          INTEGER,
+        kom_rank         INTEGER,
+        start_date_local TEXT,
+        raw_json         TEXT NOT NULL,
+        PRIMARY KEY (activity_id, effort_index)
+      );
+      CREATE INDEX segment_efforts_segment ON segment_efforts (segment_id, start_date_local);
+      UPDATE activities SET detail_json = NULL, detail_fetched_at = NULL;
+    `,
+  },
+  {
+    version: 3,
+    sql: `
+      ALTER TABLE activities ADD COLUMN detail_json TEXT;
+      ALTER TABLE activities ADD COLUMN detail_fetched_at TEXT;
+      ALTER TABLE activities ADD COLUMN streams_fetched_at TEXT;
+
+      CREATE TABLE streams (
+        activity_id INTEGER NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+        type        TEXT NOT NULL,
+        data        BLOB NOT NULL,
+        PRIMARY KEY (activity_id, type)
+      );
+
+      CREATE TABLE segment_efforts (
+        id               INTEGER PRIMARY KEY,
+        activity_id      INTEGER NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+        segment_id       INTEGER NOT NULL,
+        name             TEXT NOT NULL,
+        effort_index     INTEGER NOT NULL,
+        start_index      INTEGER,
+        end_index        INTEGER,
+        distance_m       REAL,
+        avg_grade        REAL,
+        elapsed_time_s   INTEGER,
+        moving_time_s    INTEGER,
+        avg_hr           REAL,
+        avg_watts        REAL,
+        pr_rank          INTEGER,
+        kom_rank         INTEGER,
+        start_date_local TEXT,
+        raw_json         TEXT NOT NULL
+      );
+      CREATE INDEX segment_efforts_activity ON segment_efforts (activity_id, effort_index);
+      CREATE INDEX segment_efforts_segment ON segment_efforts (segment_id, start_date_local);
+
+      CREATE TABLE laps (
+        activity_id      INTEGER NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+        lap_index        INTEGER NOT NULL,
+        distance_m       REAL,
+        elapsed_time_s   INTEGER,
+        moving_time_s    INTEGER,
+        avg_speed_mps    REAL,
+        elevation_gain_m REAL,
+        avg_hr           REAL,
+        avg_watts        REAL,
+        raw_json         TEXT NOT NULL,
+        PRIMARY KEY (activity_id, lap_index)
+      );
+
+      CREATE TABLE athlete_zones (
+        id         INTEGER PRIMARY KEY CHECK (id = 1),
+        zones_json TEXT NOT NULL,
+        fetched_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export function schemaVersion(db: DatabaseSync): number {

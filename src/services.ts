@@ -11,6 +11,7 @@ import { type Config, loadConfig } from "./config.js";
 import { openDatabase } from "./db/open.js";
 import { Repo } from "./db/repo.js";
 import { type Env, ensureDirs, type Paths, resolvePaths } from "./paths.js";
+import { DetailService } from "./sync/detail.js";
 import { SyncEngine } from "./sync/engine.js";
 import { SyncScheduler, type Timers } from "./sync/scheduler.js";
 
@@ -36,6 +37,7 @@ export interface Services {
   limiter: RateLimiter;
   client: StravaClient;
   sync: SyncEngine;
+  detail: DetailService;
   scheduler: SyncScheduler;
   fetch: FetchFn;
   clock: Clock;
@@ -68,11 +70,14 @@ export function createServices(deps: ServiceDeps = {}): Services {
   });
   const client = new StravaClient({ tokens, limiter, fetch: fetchFn, sleep: deps.sleep });
   const sync = new SyncEngine({ repo, client, clock });
+  const detail = new DetailService({ repo, client, clock, onRideRemoved: () => sync.notifyRidesChanged() });
+  // The scheduler only drives the TUI; `strava-tui sync` runs the engine directly, without prefetch.
   const scheduler = new SyncScheduler({
     engine: sync,
     intervalMinutes: config.sync.intervalMinutes,
     clock,
     timers: deps.timers,
+    onSyncSuccess: () => void detail.prefetch(),
   });
 
   return {
@@ -85,6 +90,7 @@ export function createServices(deps: ServiceDeps = {}): Services {
     limiter,
     client,
     sync,
+    detail,
     scheduler,
     fetch: fetchFn,
     clock,

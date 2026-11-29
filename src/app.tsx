@@ -11,7 +11,7 @@ import { useRateLimit } from "./hooks/useRateLimit.js";
 import { useSync } from "./hooks/useSync.js";
 import { useTerminalSize } from "./hooks/useTerminalSize.js";
 import { FEED_KEYS, Feed } from "./screens/Feed.js";
-import { RIDE_KEYS, RidePlaceholder } from "./screens/RidePlaceholder.js";
+import { RIDE_KEYS, RideDetail } from "./screens/RideDetail/RideDetail.js";
 import type { Services } from "./services.js";
 import { DEFAULT_THEME, type Theme, ThemeContext } from "./theme.js";
 
@@ -87,12 +87,15 @@ function SignedInShell(props: ShellProps) {
           isActive={active}
         />
       ) : (
-        <RidePlaceholder
+        <RideDetail
+          key={top.id}
           id={top.id}
           repo={services.repo}
+          detail={services.detail}
           gear={gear}
-          units={units}
+          config={services.config}
           now={now}
+          size={size}
           openBrowser={services.openBrowser}
           onBack={props.pop}
           isActive={active}

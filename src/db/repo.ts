@@ -1,5 +1,15 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
-import type { Athlete, SummaryActivity, SummaryGear } from "../api/types.js";
+import { gunzipSync, gzipSync } from "node:zlib";
+import type {
+  Athlete,
+  AthleteZones,
+  DetailedActivity,
+  StreamSet,
+  StreamType,
+  StreamValues,
+  SummaryActivity,
+  SummaryGear,
+} from "../api/types.js";
 
 export const RIDE_SPORT_TYPES: ReadonlySet<string> = new Set([
   "Ride",
@@ -76,6 +86,55 @@ export interface CachedGear {
 }
 
 export type SaveResult = "new" | "updated" | "skipped";
+
+export interface CachedEffort {
+  /** Strava's effort ID, as a decimal string (it can exceed 2^53). */
+  id: string;
+  segmentId: number;
+  name: string;
+  effortIndex: number;
+  startIndex: number | null;
+  endIndex: number | null;
+  distanceM: number | null;
+  /** Segment average grade, percent. */
+  avgGrade: number | null;
+  elapsedTimeS: number | null;
+  movingTimeS: number | null;
+  avgHr: number | null;
+  avgWatts: number | null;
+  prRank: number | null;
+  komRank: number | null;
+  startDateLocal: string | null;
+}
+
+export interface CachedLap {
+  lapIndex: number;
+  distanceM: number | null;
+  elapsedTimeS: number | null;
+  movingTimeS: number | null;
+  avgSpeedMps: number | null;
+  elevationGainM: number | null;
+  avgHr: number | null;
+  avgWatts: number | null;
+}
+
+/** Everything cached about one ride beyond its summary. */
+export interface CachedRideDetail {
+  ride: CachedActivity;
+  detail: DetailedActivity | null;
+  detailFetchedAt: string | null;
+  /** Set once streams were fetched, even when Strava had none. */
+  streamsFetchedAt: string | null;
+  efforts: CachedEffort[];
+  laps: CachedLap[];
+  /** Stream types cached for the ride (values are read lazily with `readStream`). */
+  streamTypes: StreamType[];
+}
+
+export interface CachedZones {
+  zones: AthleteZones;
+  fetchedAt: string;
+}
 
 export interface SaveCounts {
   added: number;
@@ -380,5 +439,175 @@ export class Repo {
   loadApiUsage(): string | undefined {
     const row = this.db.prepare("SELECT snapshot_json FROM api_usage WHERE id = 1").get() as Row | undefined;
     return row ? String(row.snapshot_json) : undefined;
+  }
+
+  /**
+   * Save a ride's detail and replace its segment efforts and laps, atomically.
+   * Returns false (and writes nothing) when the ride isn't cached.
+   */
+  saveActivityDetail(id: number, d: DetailedActivity): boolean {
+    return this.transaction(() => {
+      const res = this.db
+        .prepare("UPDATE activities SET detail_json = ?, detail_fetched_at = ? WHERE id = ?")
+        .run(JSON.stringify(d), this.ts(), id);
+      if (Number(res.changes) === 0) return false;
+      this.db.prepare("DELETE FROM segment_efforts WHERE activity_id = ?").run(id);
+      this.db.prepare("DELETE FROM laps WHERE activity_id = ?").run(id);
+      const effort = this.db.prepare(
+        `INSERT INTO segment_efforts (
+           id, activity_id, segment_id, name, effort_index, start_index, end_index, distance_m, avg_grade,
+           elapsed_time_s, moving_time_s, avg_hr, avg_watts, pr_rank, kom_rank, start_date_local, raw_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      (d.segment_efforts ?? []).forEach((e, i) => {
+        effort.run(
+          String(e.id),
+          id,
+          e.segment?.id ?? 0,
+          e.name ?? e.segment?.name ?? "",
+          i,
+          e.start_index ?? null,
+          e.end_index ?? null,
+          e.distance ?? e.segment?.distance ?? null,
+          e.segment?.average_grade ?? null,
+          e.elapsed_time ?? null,
+          e.moving_time ?? null,
+          e.average_heartrate ?? null,
+          e.average_watts ?? null,
+          e.pr_rank ?? null,
+          e.kom_rank ?? null,
+          e.start_date_local ?? null,
+          JSON.stringify(e),
+        );
+      });
+      const lap = this.db.prepare(
+        `INSERT OR REPLACE INTO laps (
+           activity_id, lap_index, distance_m, elapsed_time_s, moving_time_s, avg_speed_mps,
+           elevation_gain_m, avg_hr, avg_watts, raw_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      (d.laps ?? []).forEach((l, i) => {
+        lap.run(
+          id,
+          l.lap_index ?? i + 1,
+          l.distance ?? null,
+          l.elapsed_time ?? null,
+          l.moving_time ?? null,
+          l.average_speed ?? null,
+          l.total_elevation_gain ?? null,
+          l.average_heartrate ?? null,
+          l.average_watts ?? null,
+          JSON.stringify(l),
+        );
+      });
+      return true;
+    });
+  }
+
+  /**
+   * Replace a ride's cached streams (each type gzipped JSON) and record that
+   * they were fetched, even when the set is empty. False when the ride isn't cached.
+   */
+  saveStreams(id: number, streams: StreamSet): boolean {
+    return this.transaction(() => {
+      const res = this.db.prepare("UPDATE activities SET streams_fetched_at = ? WHERE id = ?").run(this.ts(), id);
+      if (Number(res.changes) === 0) return false;
+      this.db.prepare("DELETE FROM streams WHERE activity_id = ?").run(id);
+      const ins = this.db.prepare("INSERT INTO streams (activity_id, type, data) VALUES (?, ?, ?)");
+      for (const [type, values] of Object.entries(streams)) {
+        if (values) ins.run(id, type, gzipSync(JSON.stringify(values)));
+      }
+      return true;
+    });
+  }
+
+  /** One cached stream's values, or undefined when not cached. */
+  readStream<K extends StreamType>(id: number, type: K): StreamValues[K] | undefined {
+    const row = this.db.prepare("SELECT data FROM streams WHERE activity_id = ? AND type = ?").get(id, type) as
+      | { data: Uint8Array }
+      | undefined;
+    if (!row) return undefined;
+    return JSON.parse(gunzipSync(row.data).toString("utf8")) as StreamValues[K];
+  }
+
+  getActivityDetail(id: number): CachedRideDetail | undefined {
+    const ride = this.getActivity(id);
+    if (!ride) return undefined;
+    const meta = this.db
+      .prepare("SELECT detail_json, detail_fetched_at, streams_fetched_at FROM activities WHERE id = ?")
+      .get(id) as Row;
+    const efforts = (
+      this.db.prepare("SELECT * FROM segment_efforts WHERE activity_id = ? ORDER BY effort_index").all(id) as Row[]
+    ).map(
+      (r): CachedEffort => ({
+        id: String(r.id),
+        segmentId: Number(r.segment_id),
+        name: String(r.name),
+        effortIndex: Number(r.effort_index),
+        startIndex: num(r.start_index),
+        endIndex: num(r.end_index),
+        distanceM: num(r.distance_m),
+        avgGrade: num(r.avg_grade),
+        elapsedTimeS: num(r.elapsed_time_s),
+        movingTimeS: num(r.moving_time_s),
+        avgHr: num(r.avg_hr),
+        avgWatts: num(r.avg_watts),
+        prRank: num(r.pr_rank),
+        komRank: num(r.kom_rank),
+        startDateLocal: str(r.start_date_local),
+      }),
+    );
+    const laps = (this.db.prepare("SELECT * FROM laps WHERE activity_id = ? ORDER BY lap_index").all(id) as Row[]).map(
+      (r): CachedLap => ({
+        lapIndex: Number(r.lap_index),
+        distanceM: num(r.distance_m),
+        elapsedTimeS: num(r.elapsed_time_s),
+        movingTimeS: num(r.moving_time_s),
+        avgSpeedMps: num(r.avg_speed_mps),
+        elevationGainM: num(r.elevation_gain_m),
+        avgHr: num(r.avg_hr),
+        avgWatts: num(r.avg_watts),
+      }),
+    );
+    const streamTypes = (
+      this.db.prepare("SELECT type FROM streams WHERE activity_id = ? ORDER BY type").all(id) as Row[]
+    ).map((r) => String(r.type) as StreamType);
+    return {
+      ride,
+      detail: meta.detail_json == null ? null : (JSON.parse(String(meta.detail_json)) as DetailedActivity),
+      detailFetchedAt: str(meta.detail_fetched_at),
+      streamsFetchedAt: str(meta.streams_fetched_at),
+      efforts,
+      laps,
+      streamTypes,
+    };
+  }
+
+  /** Ids, newest first, of rides among the `n` most recent that lack detail or streams. */
+  recentRidesLackingDetail(n: number): number[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id FROM (
+           SELECT id, start_date_utc, detail_fetched_at, streams_fetched_at FROM activities
+           ORDER BY start_date_utc DESC, id DESC LIMIT ?)
+         WHERE detail_fetched_at IS NULL OR streams_fetched_at IS NULL
+         ORDER BY start_date_utc DESC, id DESC`,
+      )
+      .all(n) as Row[];
+    return rows.map((r) => Number(r.id));
+  }
+
+  saveZones(zones: AthleteZones): void {
+    this.db
+      .prepare(
+        `INSERT INTO athlete_zones (id, zones_json, fetched_at) VALUES (1, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET zones_json = excluded.zones_json, fetched_at = excluded.fetched_at`,
+      )
+      .run(JSON.stringify(zones), this.ts());
+  }
+
+  getZones(): CachedZones | undefined {
+    const row = this.db.prepare("SELECT zones_json, fetched_at FROM athlete_zones WHERE id = 1").get() as Row | undefined;
+    return row ? { zones: JSON.parse(String(row.zones_json)) as AthleteZones, fetchedAt: String(row.fetched_at) } : undefined;
   }
 }

@@ -1,0 +1,137 @@
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, test } from "vitest";
+import { MIGRATIONS, runMigrations } from "../src/db/migrations.js";
+import { openDatabase } from "../src/db/open.js";
+import { Repo } from "../src/db/repo.js";
+import { detail, effort, lap, streams } from "./helpers/detail.js";
+import { activity } from "./helpers/fixtures.js";
+import { history } from "./helpers/fakeStrava.js";
+import { tmpDir } from "./helpers/tmp.js";
+
+function repo(): { db: DatabaseSync; r: Repo } {
+  const db = openDatabase(path.join(tmpDir(), "strava.db"));
+  return { db, r: new Repo(db, () => new Date("2026-11-28T12:00:00Z")) };
+}
+
+const count = (db: DatabaseSync, table: string, id: number) =>
+  (db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE activity_id = ?`).get(id) as { n: number }).n;
+
+describe("cached ride detail", () => {
+  test("saving detail replaces efforts and laps", () => {
+    const { r } = repo();
+    r.upsertActivity(activity());
+    const twelve = Array.from({ length: 12 }, (_, i) => effort({ id: 2000 + i }));
+    const fourteen = Array.from({ length: 14 }, (_, i) => effort({ id: 3000 + i, pr_rank: i === 0 ? 1 : null }));
+    expect(r.saveActivityDetail(123, detail({ segment_efforts: twelve }))).toBe(true);
+    expect(r.getActivityDetail(123)!.efforts).toHaveLength(12);
+    r.saveActivityDetail(123, detail({ segment_efforts: fourteen, laps: [lap(), lap({ lap_index: 2 })] }));
+    const d = r.getActivityDetail(123)!;
+    expect(d.efforts).toHaveLength(14);
+    expect(d.efforts.map((e) => e.id)).toEqual(fourteen.map((e) => String(e.id)));
+    expect(d.efforts[0]).toMatchObject({ prRank: 1, avgGrade: 4.2, distanceM: 1500, elapsedTimeS: 300 });
+    expect(d.laps.map((l) => l.lapIndex)).toEqual([1, 2]);
+    expect(d.detail?.device_name).toBe("Garmin Edge 840");
+    expect(d.detailFetchedAt).toBe("2026-11-28T12:00:00.000Z");
+  });
+
+  test("efforts with IDs beyond 2^53 are saved and keep their exact IDs", () => {
+    const { r } = repo();
+    r.upsertActivity(activity());
+    const ids = ["3562244551541219328", "3562244551541219329"]; // equal once rounded to a JS number
+    expect(r.saveActivityDetail(123, detail({ segment_efforts: ids.map((id, i) => effort({ id, segment: { id: 614 + i, name: "Climb", distance: 1500, average_grade: 4 } })) }))).toBe(true);
+    expect(r.getActivityDetail(123)!.efforts.map((e) => e.id)).toEqual(ids);
+  });
+
+  test("detail for an uncached ride is not written", () => {
+    const { r } = repo();
+    expect(r.saveActivityDetail(999, detail({ id: 999 }))).toBe(false);
+    expect(r.saveStreams(999, streams(5))).toBe(false);
+  });
+
+  test("streams round-trip and are read per type", () => {
+    const { r } = repo();
+    r.upsertActivity(activity());
+    const s = streams(3600, { watts: Array.from({ length: 3600 }, (_, i) => (i % 7 === 0 ? null : 200 + (i % 50))) });
+    r.saveStreams(123, s);
+    expect(r.readStream(123, "heartrate")).toEqual(s.heartrate);
+    expect(r.readStream(123, "watts")).toEqual(s.watts);
+    expect(r.readStream(123, "latlng")).toBeUndefined();
+    expect(r.getActivityDetail(123)!.streamTypes).toEqual(["altitude", "distance", "heartrate", "time", "watts"]);
+  });
+
+  test("an empty stream set is recorded as fetched", () => {
+    const { r } = repo();
+    r.upsertActivity(activity());
+    expect(r.getActivityDetail(123)!.streamsFetchedAt).toBeNull();
+    r.saveStreams(123, {});
+    const d = r.getActivityDetail(123)!;
+    expect(d.streamsFetchedAt).not.toBeNull();
+    expect(d.streamTypes).toEqual([]);
+  });
+
+  test("summary upserts keep cached detail", () => {
+    const { r } = repo();
+    r.upsertActivity(activity());
+    r.saveActivityDetail(123, detail());
+    r.saveStreams(123, streams(10));
+    r.upsertActivity(activity({ name: "Renamed" }));
+    const d = r.getActivityDetail(123)!;
+    expect(d.ride.name).toBe("Renamed");
+    expect(d.detail).not.toBeNull();
+    expect(d.efforts).toHaveLength(2);
+    expect(d.streamTypes.length).toBeGreaterThan(0);
+  });
+
+  test("removing a ride removes its detail, streams, efforts and laps", () => {
+    const { db, r } = repo();
+    const rides = history(3);
+    r.upsertActivities(rides);
+    for (const a of rides) {
+      r.saveActivityDetail(a.id, detail({ id: a.id, segment_efforts: Array.from({ length: 10 }, (_, i) => effort({ id: a.id * 100 + i })), laps: [lap(), lap({ lap_index: 2 }), lap({ lap_index: 3 })] }));
+      r.saveStreams(a.id, streams(10));
+    }
+    expect(r.deleteRide(1)).toBe(true);
+    for (const t of ["streams", "segment_efforts", "laps"]) expect(count(db, t, 1)).toBe(0);
+    expect(count(db, "segment_efforts", 2)).toBe(10);
+    expect(r.deleteRidesInWindow(null, [3])).toBe(1);
+    for (const t of ["streams", "segment_efforts", "laps"]) expect(count(db, t, 2)).toBe(0);
+    expect(count(db, "laps", 3)).toBe(3);
+  });
+
+  test("rides lacking detail among the most recent", () => {
+    const { r } = repo();
+    // ids 1 (newest) .. 4
+    r.upsertActivities(history(4));
+    r.saveActivityDetail(1, detail({ id: 1 }));
+    r.saveStreams(1, streams(5));
+    r.saveActivityDetail(2, detail({ id: 2 }));
+    expect(r.recentRidesLackingDetail(3)).toEqual([2, 3]);
+    r.saveStreams(2, {});
+    expect(r.recentRidesLackingDetail(2)).toEqual([]);
+    expect(r.recentRidesLackingDetail(20)).toEqual([3, 4]);
+  });
+
+  test("zones are replaced and read back", () => {
+    const { r } = repo();
+    expect(r.getZones()).toBeUndefined();
+    r.saveZones({ heart_rate: { zones: [{ min: 0, max: 120 }, { min: 120, max: -1 }] } });
+    r.saveZones({ heart_rate: { zones: [{ min: 0, max: 130 }, { min: 130, max: -1 }] } });
+    expect(r.getZones()?.zones.heart_rate?.zones[0]?.max).toBe(130);
+  });
+});
+
+describe("migration 3", () => {
+  test("upgrade from v2 keeps rides, with no detail cached", () => {
+    const db = new DatabaseSync(":memory:");
+    db.exec("PRAGMA foreign_keys = ON");
+    runMigrations(db, MIGRATIONS.slice(0, 2));
+    const old = new Repo(db);
+    old.upsertActivities(history(800));
+    runMigrations(db);
+    const r = new Repo(db);
+    expect(r.listFeedRides()).toHaveLength(800);
+    expect(r.getActivityDetail(1)).toMatchObject({ detail: null, detailFetchedAt: null, streamsFetchedAt: null, efforts: [], laps: [] });
+    expect(r.recentRidesLackingDetail(20)).toHaveLength(20);
+  });
+});

@@ -16,8 +16,9 @@ export function grouped(n: number): string {
   return Math.round(n).toLocaleString("en-US");
 }
 
-export function distance(m: number, units: Units): string {
-  return units === "imperial" ? `${(m / 1609.344).toFixed(1)} mi` : `${(m / 1000).toFixed(1)} km`;
+/** Distance in km or mi: one decimal place in lists, two (as Strava shows a ride's total) on request. */
+export function distance(m: number, units: Units, decimals = 1): string {
+  return units === "imperial" ? `${(m / 1609.344).toFixed(decimals)} mi` : `${(m / 1000).toFixed(decimals)} km`;
 }
 
 /** Distance in the configured unit (km or mi), as a number. */

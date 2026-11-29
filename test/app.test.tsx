@@ -76,4 +76,24 @@ describe("App", () => {
     await vi.waitFor(() => expect(ui.lastFrame()).not.toContain("toggle this help"));
     ui.unmount();
   });
+
+  test("launch online caches athlete zones; a zones failure doesn't mark offline", async () => {
+    const home = tmpHome({ tokens: signedInTokens() });
+    const zones = { heart_rate: { custom_zones: false, zones: [{ min: 0, max: 120 }, { min: 120, max: -1 }] } };
+    const f = fakeFetch((url) => (url.pathname.endsWith("/athlete/zones") ? json(zones, 200, RL) : url.pathname.endsWith("/athlete") ? json(athlete(), 200, RL) : json([], 200, RL)));
+    const s = testServices(home, { fetch: f });
+    const ui = render(<App services={s} />);
+    await vi.waitFor(() => expect(s.repo.getZones()?.zones).toEqual(zones));
+    ui.unmount();
+
+    const home2 = tmpHome({ tokens: signedInTokens() });
+    const f2 = fakeFetch((url) => (url.pathname.endsWith("/athlete/zones") ? json({ message: "boom" }, 403) : url.pathname.endsWith("/athlete") ? json(athlete(), 200, RL) : json([], 200, RL)));
+    const s2 = testServices(home2, { fetch: f2 });
+    const ui2 = render(<App services={s2} />);
+    await vi.waitFor(() => expect(ui2.lastFrame()).toContain("Ada Lovelace"));
+    await tick();
+    expect(ui2.lastFrame()).not.toContain("offline");
+    expect(s2.repo.getZones()).toBeUndefined();
+    ui2.unmount();
+  });
 });

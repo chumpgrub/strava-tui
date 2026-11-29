@@ -61,3 +61,106 @@ export interface TokenResponse {
   /** Present on the authorization_code exchange, absent on refresh. */
   athlete?: Athlete;
 }
+
+export interface SummarySegment {
+  id: number;
+  name: string;
+  distance?: number;
+  /** Percent */
+  average_grade?: number;
+  [key: string]: unknown;
+}
+
+export interface DetailedSegmentEffort {
+  /** A string when too large for an exact JS number. */
+  id: number | string;
+  name: string;
+  elapsed_time: number;
+  moving_time?: number;
+  start_date_local?: string;
+  distance?: number;
+  start_index?: number;
+  end_index?: number;
+  average_heartrate?: number;
+  average_watts?: number;
+  device_watts?: boolean;
+  /** 1–3 when this effort was one of the athlete's top three; null otherwise. */
+  pr_rank?: number | null;
+  /** 1–10 when on the KOM/QOM leaderboard top ten; null otherwise. */
+  kom_rank?: number | null;
+  segment: SummarySegment;
+  hidden?: boolean;
+  [key: string]: unknown;
+}
+
+export interface Lap {
+  id?: number | string;
+  /** 0- or 1-based, depending on the device. */
+  lap_index: number;
+  name?: string;
+  distance?: number;
+  elapsed_time?: number;
+  moving_time?: number;
+  average_speed?: number;
+  max_speed?: number;
+  total_elevation_gain?: number;
+  average_heartrate?: number;
+  average_watts?: number;
+  [key: string]: unknown;
+}
+
+export interface DetailedActivity extends SummaryActivity {
+  description?: string | null;
+  calories?: number;
+  device_name?: string | null;
+  max_watts?: number;
+  segment_efforts?: DetailedSegmentEffort[];
+  laps?: Lap[];
+}
+
+export const STREAM_TYPES = [
+  "time",
+  "distance",
+  "latlng",
+  "altitude",
+  "heartrate",
+  "watts",
+  "cadence",
+  "velocity_smooth",
+  "grade_smooth",
+  "moving",
+] as const;
+
+export type StreamType = (typeof STREAM_TYPES)[number];
+
+export interface StreamValues {
+  time: number[];
+  distance: number[];
+  latlng: [number, number][];
+  altitude: number[];
+  heartrate: number[];
+  watts: (number | null)[];
+  cadence: number[];
+  velocity_smooth: number[];
+  grade_smooth: number[];
+  /** Whether Strava considers the rider moving at each sample. */
+  moving: boolean[];
+}
+
+/** Streams keyed by type; types Strava didn't return are absent. */
+export type StreamSet = { [K in StreamType]?: StreamValues[K] };
+
+/** The raw `key_by_type=true` response shape. */
+export type RawStreamSet = Partial<Record<string, { data: unknown[]; [key: string]: unknown }>>;
+
+export interface ZoneRange {
+  min: number;
+  /** -1 for the open-ended top zone. */
+  max: number;
+}
+
+export interface AthleteZones {
+  heart_rate?: { custom_zones?: boolean; zones: ZoneRange[] } | null;
+  power?: { zones: ZoneRange[] } | null;
+  [key: string]: unknown;
+}

@@ -20,9 +20,9 @@ export interface Filters {
 
 export const DEFAULT_FILTERS: Filters = { date: "all", env: "all", bike: { kind: "any" } };
 
-export function isIndoor(r: Pick<FeedRide, "sportType" | "trainer">): boolean {
-  return r.sportType === "VirtualRide" || r.trainer;
-}
+import { isIndoor } from "../ride.js";
+
+export { isIndoor };
 
 /** Strict YYYY-MM-DD that names a real calendar day. */
 export function isValidDate(s: string): boolean {

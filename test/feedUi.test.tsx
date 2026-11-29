@@ -156,7 +156,7 @@ describe("feed screen", () => {
   });
 
   test("opening a ride and returning restores selection, scroll and filters", async () => {
-    const g = gated();
+    const g = gated(history(60));
     const s = seeded(60, g.fetch);
     const open = vi.fn();
     s.openBrowser = open;
@@ -166,7 +166,8 @@ describe("feed screen", () => {
     const before = ui.lastFrame();
     expect(selected(before)).toContain("Activity 40");
     await press(ui, KEY.enter);
-    expect(ui.lastFrame()).toContain("Full ride detail isn't available yet");
+    expect(ui.lastFrame()).toContain("[1 Overview]");
+    expect(ui.lastFrame()).toContain("Activity 40");
     expect(ui.lastFrame()).toContain("Tarmac");
     await press(ui, "o");
     expect(open).toHaveBeenCalledWith("https://www.strava.com/activities/40");

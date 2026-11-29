@@ -2,7 +2,16 @@ import type { TokenManager } from "../auth/refresh.js";
 import type { FetchFn } from "../auth/constants.js";
 import { StravaError } from "./errors.js";
 import type { Priority, RateLimiter } from "./rateLimit.js";
-import type { Athlete, SummaryActivity } from "./types.js";
+import {
+  type Athlete,
+  type AthleteZones,
+  type DetailedActivity,
+  type RawStreamSet,
+  STREAM_TYPES,
+  type StreamSet,
+  type StreamType,
+  type SummaryActivity,
+} from "./types.js";
 
 export const STRAVA_API_BASE = "https://www.strava.com/api/v3";
 const TIMEOUT_MS = 30_000;
@@ -24,6 +33,17 @@ export interface ClientOptions {
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * JSON reviver that keeps IDs too large for a JS number (segment efforts and
+ * laps now exceed 2^53) as their exact decimal string instead of rounding them.
+ */
+function exactIds(key: string, value: unknown, context?: { source?: string }): unknown {
+  if (key === "id" && typeof value === "number" && !Number.isSafeInteger(value) && context?.source) {
+    return context.source;
+  }
+  return value;
+}
 
 export class StravaClient {
   private readonly fetch: FetchFn;
@@ -75,7 +95,7 @@ export class StravaClient {
       }
       this.opts.limiter.record(res.headers);
 
-      if (res.ok) return (await res.json()) as T;
+      if (res.ok) return JSON.parse(await res.text(), exactIds) as T;
 
       if (res.status === 401) {
         if (!authRetried) {
@@ -115,5 +135,33 @@ export class StravaClient {
       ...opts,
       query: { before: params.before, after: params.after, page: params.page, per_page: params.perPage },
     });
+  }
+
+  /** An activity's detail, with every segment effort. */
+  getActivity(id: number, opts: { priority?: Priority } = {}): Promise<DetailedActivity> {
+    return this.request<DetailedActivity>(`/activities/${id}`, { ...opts, query: { include_all_efforts: "true" } });
+  }
+
+  /** An activity's streams keyed by type; types Strava doesn't have are omitted. */
+  async getActivityStreams(
+    id: number,
+    keys: readonly StreamType[] = STREAM_TYPES,
+    opts: { priority?: Priority } = {},
+  ): Promise<StreamSet> {
+    const raw = await this.request<RawStreamSet>(`/activities/${id}/streams`, {
+      ...opts,
+      query: { keys: keys.join(","), key_by_type: "true" },
+    });
+    const out: Record<string, unknown[]> = {};
+    for (const k of keys) {
+      const s = raw?.[k];
+      if (s && Array.isArray(s.data)) out[k] = s.data;
+    }
+    return out as StreamSet;
+  }
+
+  /** The athlete's heart-rate and power zones. */
+  getZones(opts: { priority?: Priority } = {}): Promise<AthleteZones> {
+    return this.request<AthleteZones>("/athlete/zones", opts);
   }
 }

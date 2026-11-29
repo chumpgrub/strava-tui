@@ -49,6 +49,8 @@ export class SyncScheduler {
       intervalMinutes: number;
       clock: Clock;
       timers?: Timers;
+      /** Called after each sync that completes (not paused or failed). */
+      onSyncSuccess?: () => void;
     },
   ) {
     this.timers = deps.timers ?? realTimers;
@@ -102,6 +104,7 @@ export class SyncScheduler {
       try {
         const r = await this.deps.engine.run(toRunOptions(req));
         if (r.kind === "paused") pausedUntil = r.until;
+        else this.deps.onSyncSuccess?.();
       } catch {
         // The engine has already moved its state to `error`; the next trigger retries.
       }
