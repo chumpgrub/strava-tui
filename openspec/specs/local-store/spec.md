@@ -29,21 +29,30 @@ The schema SHALL be managed by ordered, numbered migrations. On every startup, t
 - **THEN** the app exits non-zero explaining the database was created by a newer strava-tui
 
 ### Requirement: Initial cached data
-The initial schema SHALL persist:
+The schema SHALL persist:
 - the **athlete**: ID, name, measurement preference, FTP if present, the raw JSON response, and when it was fetched
-- **activity summaries**: Strava activity ID (primary key), sport type, name, start time (UTC and local), distance, moving and elapsed time, elevation gain, average and max speed, average and max heart rate, average and weighted average watts, the trainer flag, gear ID, summary polyline, the raw JSON response, and when it was fetched
+- **activity summaries**: Strava activity ID (primary key), sport type, name, start time (UTC and local), distance, moving and elapsed time, elevation gain, average and max speed, average and max heart rate, average and weighted average watts, the trainer flag, gear ID, summary polyline, PR count, relative effort (Strava's `suffer_score`), the raw JSON response, and when it was fetched
+- **bikes**: gear ID (primary key), name, retired flag, and when they were fetched
 - **sync state**: arbitrary key/value entries with update timestamps
 - **API usage**: the latest rate-limit snapshot
 
-Writing an activity that already exists SHALL update it in place (upsert), not create a duplicate.
+Writing an activity that already exists SHALL update it in place (upsert), not create a duplicate. Each save SHALL report whether the ride was new, updated, or skipped. When the database is upgraded, rides cached before PR count and relative effort were stored SHALL have those values filled in from their stored raw JSON.
 
 #### Scenario: Upsert activity
 - **WHEN** an activity summary with ID 123 is saved twice with different names
-- **THEN** exactly one activity with ID 123 exists, and it has the second name
+- **THEN** exactly one activity with ID 123 exists, it has the second name, and the first save reports "new" while the second reports "updated"
 
 #### Scenario: Raw JSON retained
 - **WHEN** an activity summary is saved
 - **THEN** the full original API payload can be read back unchanged
+
+#### Scenario: Upgrade fills new fields
+- **WHEN** a database at the previous schema version holds a ride whose raw JSON has `pr_count: 3` and `suffer_score: 41`
+- **THEN** after the upgrade, that ride's PR count is 3 and its relative effort is 41
+
+#### Scenario: Bikes replaced
+- **WHEN** the cached bikes are B1 and B2, and the list is saved again as B1 (renamed) and B3
+- **THEN** the cache holds B1 with its new name, and B3; B2 is removed
 
 ### Requirement: Rides-only storage
 The store SHALL accept only activities whose sport type is one of `Ride`, `VirtualRide`, `GravelRide`, `MountainBikeRide`, `EBikeRide`, `EMountainBikeRide` or `Velomobile`. Saving any other sport type SHALL be silently skipped and reported to the caller as skipped.
@@ -55,3 +64,17 @@ The store SHALL accept only activities whose sport type is one of `Ride`, `Virtu
 #### Scenario: Virtual ride accepted
 - **WHEN** a caller saves an activity with sport type `VirtualRide` and `trainer: true`
 - **THEN** it is stored, with the trainer flag set
+
+### Requirement: Ride removal
+The store SHALL allow cached rides to be removed by ID. It SHALL also allow every ride whose start time falls in a given range, other than a given set of IDs, to be removed in one atomic operation, and SHALL report how many rides were removed.
+
+#### Scenario: Reconcile a window
+- **WHEN** rides 1, 2 and 3 started inside a window, and removal is requested for that window, keeping IDs 1 and 3
+- **THEN** ride 2 is removed, rides outside the window are untouched, and the call reports 1 removed
+
+### Requirement: Feed queries
+The store SHALL return the summary fields the feed needs for all cached rides, ordered newest first by start time. It SHALL also return the time of the most recent cached ride's start, or nothing when no rides are cached. Listing 10,000 cached rides SHALL take under 200 ms on a typical laptop.
+
+#### Scenario: Ordered listing
+- **WHEN** rides from 1 Nov, 20 Nov and 5 Nov are cached
+- **THEN** the listing returns them in the order 20 Nov, 5 Nov, 1 Nov
