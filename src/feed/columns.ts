@@ -2,6 +2,7 @@ import type { Units } from "../config.js";
 import type { FeedRide } from "../db/repo.js";
 import { distance, duration, elevation, grouped, rideDate, speed } from "../format.js";
 import { isIndoor } from "../ride.js";
+import type { SortColumn } from "./sort.js";
 
 export type ColumnId =
   | "date"
@@ -35,7 +36,7 @@ export const COLUMNS: readonly ColumnSpec[] = [
   { id: "speed", title: "Speed", width: 10, align: "right" },
   { id: "hr", title: "HR", width: 4, align: "right" },
   { id: "power", title: "Power", width: 6, align: "right" },
-  { id: "pr", title: "PRs", width: 3, align: "right" },
+  { id: "pr", title: "PRs", width: 4, align: "right" },
   { id: "effort", title: "RE", width: 4, align: "right" },
 ];
 
@@ -68,6 +69,22 @@ export function layoutColumns(width: number): Layout {
 /** Total cells the visible columns occupy, gaps included. */
 export function layoutWidth(l: Layout): number {
   return l.columns.reduce((sum, c) => sum + (c.id === "name" ? l.nameWidth : c.width), 0) + GAP * (l.columns.length - 1);
+}
+
+/** The layout's titled (sortable) columns, in display order. */
+export function sortableColumns(l: Layout): SortColumn[] {
+  return l.columns.flatMap((c) => (c.id === "icon" ? [] : [c.id]));
+}
+
+/** The cursor column, or the nearest visible titled column to its left when it has been dropped. */
+export function effectiveCursor(cursor: SortColumn, l: Layout): SortColumn {
+  const visible = new Set<ColumnId>(sortableColumns(l));
+  const order = COLUMNS.map((c) => c.id);
+  for (let i = order.indexOf(cursor); i >= 0; i--) {
+    const id = order[i]!;
+    if (id !== "icon" && visible.has(id)) return id;
+  }
+  return "date"; // never dropped
 }
 
 export interface Cell {

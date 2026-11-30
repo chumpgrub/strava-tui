@@ -3,6 +3,7 @@ import type { FeedRide } from "../src/db/repo.js";
 import { COLUMNS, layoutColumns, layoutWidth, rideCells } from "../src/feed/columns.js";
 import { applyFilters, DEFAULT_FILTERS, describeFilters, isIndoor, isValidDate, type Filters } from "../src/feed/filter.js";
 import { fuzzyMatch } from "../src/feed/fuzzy.js";
+import { DEFAULT_SORT, firstDirection, isDefaultSort, nextSort, sortRides } from "../src/feed/sort.js";
 import { sparkline, weeklyDistance } from "../src/feed/weekly.js";
 import { distance, duration, elevation, rideDate, speed } from "../src/format.js";
 
@@ -166,5 +167,78 @@ describe("column layout", () => {
     const indoor = rideCells(ride({ sportType: "VirtualRide", avgWatts: 212 }), "metric", NOW);
     expect(indoor.icon.text).toBe("🏠");
     expect(indoor.power.text).toBe("212 W");
+  });
+});
+
+describe("sorting", () => {
+  // Newest first by id: ride N started N days before the 27th.
+  const day = (n: number) => `2026-11-${String(27 - n).padStart(2, "0")}T08:00:00Z`;
+  const at = (id: number, over: Partial<FeedRide> = {}) => ride({ id, startDateUtc: day(id), startDateLocal: day(id), ...over });
+  const ids = (rs: readonly FeedRide[]) => rs.map((r) => r.id);
+
+  test("the default sort is the repository's order: newest first, then highest id", () => {
+    const sameStart = "2026-11-01T08:00:00Z";
+    const rides = [at(3), at(1), ride({ id: 7, startDateUtc: sameStart }), ride({ id: 9, startDateUtc: sameStart }), at(2)];
+    expect(isDefaultSort(DEFAULT_SORT)).toBe(true);
+    expect(ids(sortRides(rides, DEFAULT_SORT))).toEqual([1, 2, 3, 9, 7]);
+  });
+
+  test("elevation descending, then ascending", () => {
+    const rides = [at(1, { elevationGainM: 200 }), at(2, { elevationGainM: 1800 }), at(3, { elevationGainM: 50 })];
+    expect(ids(sortRides(rides, { column: "elevation", dir: "desc" }))).toEqual([2, 1, 3]);
+    expect(ids(sortRides(rides, { column: "elevation", dir: "asc" }))).toEqual([3, 1, 2]);
+  });
+
+  test("names sort A→Z ignoring case, with numbers in numeric order", () => {
+    const rides = [at(1, { name: "coffee spin" }), at(2, { name: "Big Loop" }), at(3, { name: "alpine climb" })];
+    expect(sortRides(rides, { column: "name", dir: "asc" }).map((r) => r.name)).toEqual(["alpine climb", "Big Loop", "coffee spin"]);
+    const numbered = [at(1, { name: "Ride 10" }), at(2, { name: "Ride 2" })];
+    expect(sortRides(numbered, { column: "name", dir: "asc" }).map((r) => r.name)).toEqual(["Ride 2", "Ride 10"]);
+  });
+
+  test("missing heart rate sorts last in both directions", () => {
+    const rides = [at(1, { avgHr: null }), at(2, { avgHr: 150 }), at(3, { avgHr: 130 }), at(4, { avgHr: null })];
+    expect(ids(sortRides(rides, { column: "hr", dir: "desc" }))).toEqual([2, 3, 1, 4]);
+    expect(ids(sortRides(rides, { column: "hr", dir: "asc" }))).toEqual([3, 2, 1, 4]);
+  });
+
+  test("power: indoor rides by watts, then every outdoor ride", () => {
+    const rides = [
+      at(1, { avgWatts: 300 }), // outdoor: Strava's estimate, shown blank
+      at(2, { sportType: "VirtualRide", avgWatts: 180 }),
+      at(3, { trainer: true, avgWatts: 240 }),
+      at(4, { sportType: "VirtualRide", avgWatts: null }),
+    ];
+    expect(ids(sortRides(rides, { column: "power", dir: "desc" }))).toEqual([3, 2, 1, 4]);
+    expect(ids(sortRides(rides, { column: "power", dir: "asc" }))).toEqual([2, 3, 1, 4]);
+  });
+
+  test("a PR count of 0 is a value, a missing one sorts last", () => {
+    const rides = [at(1, { prCount: null }), at(2, { prCount: 3 }), at(3, { prCount: 0 }), at(4, { prCount: 0 })];
+    expect(ids(sortRides(rides, { column: "pr", dir: "asc" }))).toEqual([3, 4, 2, 1]);
+    expect(ids(sortRides(rides, { column: "pr", dir: "desc" }))).toEqual([2, 3, 4, 1]);
+  });
+
+  test("ties stay newest first in both directions", () => {
+    const rides = [at(5, { sufferScore: 42 }), at(1, { sufferScore: 42 }), at(3, { sufferScore: 42 }), at(2, { sufferScore: 90 })];
+    expect(ids(sortRides(rides, { column: "effort", dir: "desc" }))).toEqual([2, 1, 3, 5]);
+    expect(ids(sortRides(rides, { column: "effort", dir: "asc" }))).toEqual([1, 3, 5, 2]);
+  });
+
+  test("nextSort reverses the sort column and starts a new one in its first direction", () => {
+    expect(nextSort(DEFAULT_SORT, "date")).toEqual({ column: "date", dir: "asc" });
+    expect(nextSort({ column: "hr", dir: "asc" }, "hr")).toEqual({ column: "hr", dir: "desc" });
+    expect(nextSort(DEFAULT_SORT, "elevation")).toEqual({ column: "elevation", dir: "desc" });
+    expect(nextSort(DEFAULT_SORT, "name")).toEqual({ column: "name", dir: "asc" });
+    expect(firstDirection("name")).toBe("asc");
+    expect(firstDirection("pr")).toBe("desc");
+  });
+
+  test("the input is not mutated", () => {
+    const rides = [at(1, { distanceM: 10 }), at(2, { distanceM: 20 })];
+    const copy = [...rides];
+    const sorted = sortRides(rides, { column: "distance", dir: "desc" });
+    expect(rides).toEqual(copy);
+    expect(sorted).not.toBe(rides);
   });
 });

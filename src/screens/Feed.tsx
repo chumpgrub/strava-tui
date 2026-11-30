@@ -7,8 +7,9 @@ import { WeeklySparkline } from "../components/Sparkline.js";
 import { MARKER_WIDTH, Table } from "../components/Table.js";
 import type { Units } from "../config.js";
 import type { CachedGear, FeedRide } from "../db/repo.js";
-import { layoutColumns } from "../feed/columns.js";
+import { COLUMNS, effectiveCursor, layoutColumns, sortableColumns } from "../feed/columns.js";
 import { applyFilters, describeFilters, isFiltered } from "../feed/filter.js";
+import { isDefaultSort, nextSort, sortRides } from "../feed/sort.js";
 import { type FeedUiState, resolveIndex, resolveOffset } from "../feed/state.js";
 import { weeklyDistance } from "../feed/weekly.js";
 import { grouped } from "../format.js";
@@ -19,6 +20,8 @@ export const FEED_KEYS: KeyHelp = [
   ["k / ↑", "previous ride"],
   ["g / G", "first / last ride"],
   ["PgDn / PgUp", "one screen down / up"],
+  ["← / →", "choose column"],
+  ["s", "sort by column / reverse"],
   ["Enter", "open ride"],
   ["F", "fitness, fatigue and form"],
   ["/", "search by name"],
@@ -50,18 +53,21 @@ export function Feed(props: {
   const bikeName = (id: string) => props.gear.find((g) => g.id === id)?.name ?? id;
 
   const visible = useMemo(
-    () => applyFilters(props.rides, state.filters, state.search, { now, units, knownGear }),
+    () => sortRides(applyFilters(props.rides, state.filters, state.search, { now, units, knownGear }), state.sort),
     // `now` is left out on purpose: it changes every render, and date presets only need day precision
-    [props.rides, state.filters, state.search, units, knownGear],
+    [props.rides, state.filters, state.search, state.sort, units, knownGear],
   );
   const totals = useMemo(() => weeklyDistance(props.rides, now), [props.rides]); // `now`: see above
   const ids = useMemo(() => visible.map((r) => r.id), [visible]);
 
+  const layout = layoutColumns(props.size.columns - 2 /* padding */ - MARKER_WIDTH);
+  const cursor = effectiveCursor(state.cursor, layout);
+  const sortHidden = !isDefaultSort(state.sort) && !layout.columns.some((c) => c.id === state.sort.column);
+
   const filtered = isFiltered(state.filters);
-  const summaryLine = state.search !== "" || filtered;
+  const summaryLine = state.search !== "" || filtered || sortHidden;
   const overhead = 1 /* sparkline */ + 1 /* table header */ + (summaryLine ? 1 : 0) + (state.searchOpen ? 1 : 0);
   const height = Math.max(3, props.size.rows - SHELL_ROWS - overhead);
-  const layout = layoutColumns(props.size.columns - 2 /* padding */ - MARKER_WIDTH);
 
   const index = resolveIndex(state, ids);
   const offset = resolveOffset(state.offset, index, height, ids.length);
@@ -72,6 +78,12 @@ export function Feed(props: {
     setState((s) => ({ ...s, selectedId: ids[next], selectedIndex: next, offset: resolveOffset(offset, next, height, ids.length) }));
   };
 
+  const moveCursor = (delta: number) => {
+    const cols = sortableColumns(layout);
+    const next = cols[Math.min(Math.max(cols.indexOf(cursor) + delta, 0), cols.length - 1)]!;
+    setState((s) => ({ ...s, cursor: next }));
+  };
+
   useInput(
     (input, key) => {
       if (input === "j" || key.downArrow) moveTo(index + 1);
@@ -80,6 +92,11 @@ export function Feed(props: {
       else if (input === "G") moveTo(ids.length - 1);
       else if (key.pageDown) moveTo(index + height);
       else if (key.pageUp) moveTo(index - height);
+      else if (key.leftArrow) moveCursor(-1);
+      else if (key.rightArrow) moveCursor(1);
+      else if (input === "s")
+        // Pin the selected ride by id, so the same ride stays selected once re-sorted.
+        setState((s) => ({ ...s, cursor, sort: nextSort(s.sort, cursor), selectedId: ids[index] ?? s.selectedId }));
       else if (key.return) {
         const id = ids[index];
         if (id !== undefined) props.onOpen(id);
@@ -122,6 +139,9 @@ export function Feed(props: {
   const summary = [
     state.search !== "" ? `search: ${state.search}` : undefined,
     filtered ? `filters: ${describeFilters(state.filters, units, bikeName)}` : undefined,
+    sortHidden
+      ? `sort: ${COLUMNS.find((c) => c.id === state.sort.column)!.title} ${state.sort.dir === "desc" ? "▼" : "▲"}`
+      : undefined,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -151,7 +171,7 @@ export function Feed(props: {
     );
   } else {
     body = (
-      <Table rides={visible} layout={layout} units={units} now={now} selectedIndex={index} offset={offset} height={height} />
+      <Table rides={visible} layout={layout} units={units} now={now} selectedIndex={index} offset={offset} height={height} sort={state.sort} cursor={cursor} />
     );
   }
 

@@ -1,12 +1,12 @@
 import stringWidth from "string-width";
 import { describe, expect, test } from "vitest";
 import type { FeedRide } from "../src/db/repo.js";
-import { layoutColumns, layoutWidth } from "../src/feed/columns.js";
+import { COLUMNS, layoutColumns, layoutWidth, MIN_NAME_WIDTH } from "../src/feed/columns.js";
 
 // Colour must be on before Ink's chalk loads, so Ink is imported dynamically below.
 process.env.FORCE_COLOR = "3"; // truecolor, so the hex highlight is emitted as-is
 const { render } = await import("ink-testing-library");
-const { MARKER_WIDTH, Table } = await import("../src/components/Table.js");
+const { MARKER_WIDTH, Table, headerTitle } = await import("../src/components/Table.js");
 const { ThemeContext } = await import("../src/theme.js");
 
 const NOW = new Date(2026, 10, 28, 12);
@@ -58,5 +58,46 @@ describe("Table selection highlight", () => {
     }
     expect(painted).toBe(width);
     ui.unmount();
+  });
+});
+
+const UNDERLINE_ON = "\u001b[4m";
+
+describe("Table header", () => {
+  const layout = layoutColumns(158 - MARKER_WIDTH);
+  const header = (props: { sort?: { column: "date" | "hr" | "name" | "elevation"; dir: "asc" | "desc" }; cursor?: "date" | "hr" | "name" | "elevation" }) => {
+    const ui = render(<Table rides={[ride(1)]} layout={layout} units="metric" now={NOW} selectedIndex={0} offset={0} height={1} {...props} />);
+    const line = ui.lastFrame()!.split("\n")[0]!;
+    ui.unmount();
+    return line;
+  };
+
+  test("the default sort shows Date ▼", () => {
+    expect(strip(header({}))).toContain("Date ▼");
+  });
+
+  test("the arrow sits after left-aligned titles and before right-aligned ones", () => {
+    expect(strip(header({ sort: { column: "hr", dir: "desc" } }))).toContain("▼HR");
+    expect(strip(header({ sort: { column: "elevation", dir: "asc" } }))).toContain("▲Elev");
+    expect(strip(header({ sort: { column: "name", dir: "asc" } }))).toContain("Name ▲");
+    expect(strip(header({ sort: { column: "hr", dir: "desc" } }))).not.toContain("Date ▼");
+  });
+
+  test("the cursor column's title is underlined, and only that one", () => {
+    const line = header({ cursor: "elevation" });
+    const underlined = [...line.matchAll(/\u001b\[4m([^\u001b]*)/g)].map((m) => m[1]);
+    expect(line).toContain(UNDERLINE_ON);
+    expect(underlined).toEqual(["Elev"]);
+  });
+
+  test("every title fits its column with the arrow", () => {
+    for (const c of COLUMNS) {
+      if (c.id === "icon" || c.id === "name") continue;
+      for (const dir of ["asc", "desc"] as const) {
+        expect(stringWidth(headerTitle(c, { column: c.id, dir })), c.id).toBeLessThanOrEqual(c.width);
+      }
+    }
+    // the name column is never narrower than this
+    expect(stringWidth(headerTitle(COLUMNS.find((c) => c.id === "name")!, { column: "name", dir: "asc" }))).toBeLessThanOrEqual(MIN_NAME_WIDTH);
   });
 });

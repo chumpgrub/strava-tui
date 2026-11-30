@@ -1,7 +1,8 @@
 import { Box, Text } from "ink";
 import type { Units } from "../config.js";
 import type { FeedRide } from "../db/repo.js";
-import { GAP, type Layout, layoutWidth, rideCells } from "../feed/columns.js";
+import { type ColumnSpec, GAP, type Layout, layoutWidth, rideCells } from "../feed/columns.js";
+import { DEFAULT_SORT, type FeedSort, type SortColumn } from "../feed/sort.js";
 import { useTheme } from "../theme.js";
 
 /** Selection marker plus its gap, outside the column layout. */
@@ -43,6 +44,13 @@ function Row(props: { ride: FeedRide; layout: Layout; units: Units; now: Date; s
   );
 }
 
+/** A column title with the sort arrow on the side away from its values: `Date ▼`, `▼HR`. */
+export function headerTitle(c: ColumnSpec, sort: FeedSort): string {
+  if (c.id !== sort.column) return c.title;
+  const arrow = sort.dir === "desc" ? "▼" : "▲";
+  return c.align === "right" ? `${arrow}${c.title}` : `${c.title} ${arrow}`;
+}
+
 /** Renders only the visible window of rows. */
 export function Table(props: {
   rides: readonly FeedRide[];
@@ -52,7 +60,12 @@ export function Table(props: {
   selectedIndex: number;
   offset: number;
   height: number;
+  /** Defaults to newest first. */
+  sort?: FeedSort;
+  /** Underlined header column; none when omitted. */
+  cursor?: SortColumn;
 }) {
+  const sort = props.sort ?? DEFAULT_SORT;
   const visible = props.rides.slice(props.offset, props.offset + props.height);
   return (
     <Box flexDirection="column">
@@ -66,8 +79,8 @@ export function Table(props: {
             justifyContent={c.align === "right" ? "flex-end" : "flex-start"}
             flexShrink={0}
           >
-            <Text bold dimColor wrap="truncate-end">
-              {c.title}
+            <Text bold dimColor wrap="truncate-end" underline={c.id === props.cursor}>
+              {headerTitle(c, sort)}
             </Text>
           </Box>
         ))}

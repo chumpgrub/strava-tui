@@ -1,7 +1,10 @@
 import { render } from "ink-testing-library";
 import stringWidth from "string-width";
 import { describe, expect, test, vi } from "vitest";
+import type { SummaryActivity } from "../src/api/types.js";
 import { App } from "../src/app.js";
+import { MARKER_WIDTH } from "../src/components/Table.js";
+import { COLUMNS, effectiveCursor, layoutColumns } from "../src/feed/columns.js";
 import { KEY_BACKFILL_COMPLETE } from "../src/sync/engine.js";
 import { activity, athlete } from "./helpers/fixtures.js";
 import { fakeStrava, history } from "./helpers/fakeStrava.js";
@@ -237,6 +240,169 @@ describe("feed: F", () => {
     await tick(100);
     expect(ui.lastFrame()).toContain("/ F");
     expect(ui.lastFrame()).not.toContain("estimates, computed locally");
+    ui.unmount();
+  });
+});
+
+describe("feed: sorting", () => {
+  const RIGHT = "\u001B[C";
+  const LEFT = "\u001B[D";
+  const offline = (() => Promise.reject(new TypeError("fetch failed"))) as typeof globalThis.fetch;
+  /** history(n) with per-ride overrides, by index (0 = newest). */
+  const rides = (n: number, over: (i: number) => Partial<SummaryActivity>) =>
+    history(n).map((a, i) => ({ ...a, ...over(i) }));
+  const withRides = (acts: SummaryActivity[], fetch = offline) => {
+    const s = seeded(0, fetch);
+    s.repo.upsertActivities(acts);
+    return s;
+  };
+  /** Ride names in on-screen order. */
+  const order = (frame = "") => [...frame.matchAll(/Activity \d+/g)].map((m) => m[0]);
+  const header = (frame = "") => frame.split("\n").find((l) => l.includes("Name"))!;
+
+  test("s sorts by the cursor column, and again reverses it", async () => {
+    const elev = [200, 1800, 50, 900];
+    const ui = render(<App services={withRides(rides(4, (i) => ({ total_elevation_gain: elev[i] })))} />);
+    await tick(50);
+    expect(header(ui.lastFrame())).toContain("Date ▼");
+    await press(ui, RIGHT, RIGHT, RIGHT, RIGHT, "s");
+    expect(header(ui.lastFrame())).toContain("▼Elev");
+    expect(header(ui.lastFrame())).not.toContain("Date ▼");
+    expect(order(ui.lastFrame())).toEqual(["Activity 2", "Activity 4", "Activity 1", "Activity 3"]);
+    await press(ui, "s");
+    expect(header(ui.lastFrame())).toContain("▲Elev");
+    expect(order(ui.lastFrame())).toEqual(["Activity 3", "Activity 1", "Activity 4", "Activity 2"]);
+    ui.unmount();
+  });
+
+  test("the cursor skips the icon column, stops at the edge, and moving it alone doesn't re-sort", async () => {
+    const ui = render(<App services={withRides(rides(3, (i) => ({ total_elevation_gain: [1, 3, 2][i] })))} />);
+    await tick(50);
+    const before = order(ui.lastFrame());
+    await press(ui, RIGHT, RIGHT, RIGHT, RIGHT);
+    expect(order(ui.lastFrame())).toEqual(before);
+    expect(header(ui.lastFrame())).toContain("Date ▼");
+    // Name → Date (not the icon), then Date stays put: s acts on Date and reverses it
+    await press(ui, LEFT, LEFT, LEFT, LEFT, LEFT, "s");
+    expect(header(ui.lastFrame())).toContain("Date ▲");
+    expect(order(ui.lastFrame())).toEqual([...before].reverse());
+    ui.unmount();
+  });
+
+  test("the selected ride stays selected after a sort", async () => {
+    const dist = [40_000, 50_000, 120_000, 30_000, 60_000];
+    const ui = render(<App services={withRides(rides(5, (i) => ({ distance: dist[i] })))} />);
+    await tick(50);
+    await press(ui, "j", "j");
+    expect(selected(ui.lastFrame())).toContain("Activity 3");
+    await press(ui, RIGHT, RIGHT, "s");
+    expect(selected(ui.lastFrame())).toContain("Activity 3");
+    expect(order(ui.lastFrame())[0]).toBe("Activity 3");
+    ui.unmount();
+  });
+
+  test("a ride that moves far down is scrolled into view", async () => {
+    // Activity 1 (selected, newest) lands on row 300 of 400 when sorted by distance
+    const dist = (i: number) => (i === 0 ? 150_000 : i <= 300 ? 200_000 + i : 1_000 + i);
+    const ui = render(<App services={withRides(rides(400, (i) => ({ distance: dist(i) })))} />);
+    await tick(50);
+    expect(selected(ui.lastFrame())).toContain("Activity 1 ");
+    await press(ui, RIGHT, RIGHT, "s");
+    expect(selected(ui.lastFrame())).toContain("Activity 1 ");
+    expect(order(ui.lastFrame())).not.toContain("Activity 301");
+    ui.unmount();
+  });
+
+  test("s typed into the search box is search text", async () => {
+    const ui = render(<App services={withRides(rides(3, () => ({})))} />);
+    await tick(50);
+    const before = order(ui.lastFrame());
+    await press(ui, "/", "s");
+    expect(ui.lastFrame()).toContain("/ s");
+    await press(ui, KEY.esc);
+    expect(header(ui.lastFrame())).toContain("Date ▼");
+    expect(order(ui.lastFrame())).toEqual(before);
+    ui.unmount();
+  });
+
+  test("Esc clears the search but keeps the sort; Date again restores newest first", async () => {
+    const hr = [130, 170, 150, 160, 140];
+    const ui = render(<App services={withRides(rides(5, (i) => ({ average_heartrate: hr[i] })))} />);
+    await tick(50);
+    await press(ui, ...Array(6).fill(RIGHT), "s");
+    expect(header(ui.lastFrame())).toContain("▼HR");
+    await press(ui, "/", "y", " ", "4", KEY.enter);
+    expect(order(ui.lastFrame())).toEqual(["Activity 4"]);
+    await press(ui, KEY.esc);
+    expect(order(ui.lastFrame())).toEqual(["Activity 2", "Activity 4", "Activity 3", "Activity 5", "Activity 1"]);
+    expect(header(ui.lastFrame())).toContain("▼HR");
+    await press(ui, ...Array(6).fill(LEFT), "s");
+    expect(header(ui.lastFrame())).toContain("Date ▼");
+    expect(order(ui.lastFrame())).toEqual(["Activity 1", "Activity 2", "Activity 3", "Activity 4", "Activity 5"]);
+    ui.unmount();
+  });
+
+  test("a sorted column dropped on a narrow terminal keeps the sort and shows it in the summary", async () => {
+    const re = [10, 90, 50];
+    const ui = render(<App services={withRides(rides(3, (i) => ({ suffer_score: re[i] })))} />);
+    await tick(50);
+    await press(ui, ...Array(9).fill(RIGHT), "s");
+    expect(header(ui.lastFrame())).toContain("▼RE");
+    const sorted = order(ui.lastFrame());
+    expect(sorted).toEqual(["Activity 2", "Activity 3", "Activity 1"]);
+    Object.defineProperty(ui.stdout, "columns", { value: 60, configurable: true });
+    ui.stdout.emit("resize");
+    await tick();
+    expect(ui.lastFrame()).toContain("sort: RE ▼");
+    expect(order(ui.lastFrame())).toEqual(sorted);
+    // s acts on the nearest visible column to the left of RE
+    const layout = layoutColumns(60 - 2 - MARKER_WIDTH);
+    const col = COLUMNS.find((c) => c.id === effectiveCursor("effort", layout))!;
+    expect(col.id).not.toBe("effort");
+    await press(ui, "s");
+    expect(ui.lastFrame()).not.toContain("sort:");
+    expect(header(ui.lastFrame())).toContain(col.align === "right" ? `▼${col.title}` : `${col.title} ▼`);
+    ui.unmount();
+  });
+
+  test("a ride stored by sync lands at its sorted row, and the selection is kept", async () => {
+    const dist = [40_000, 50_000, 120_000, 30_000];
+    const acts = rides(4, (i) => ({ distance: dist[i] }));
+    const g = gated(acts);
+    const s = withRides(acts, g.fetch);
+    g.fs.state.activities = [
+      ...acts,
+      activity({ id: 999, name: "Activity 999", distance: 80_000, start_date: "2026-11-28T09:00:00Z", start_date_local: "2026-11-28T09:00:00Z" }),
+    ];
+    const ui = render(<App services={s} />);
+    await tick(50);
+    await press(ui, RIGHT, RIGHT, "s"); // Activity 3, 2, 1, 4; Activity 1 (selected) stays selected
+    expect(selected(ui.lastFrame())).toContain("Activity 1 ");
+    g.release();
+    await vi.waitFor(() => expect(ui.lastFrame()).toContain("Activity 999"));
+    expect(order(ui.lastFrame())).toEqual(["Activity 3", "Activity 999", "Activity 2", "Activity 1", "Activity 4"]);
+    expect(selected(ui.lastFrame())).toContain("Activity 1 ");
+    ui.unmount();
+  });
+
+  test("the sort and cursor survive opening a ride; help lists the keys", async () => {
+    const hr = [130, 170, 150];
+    const g = gated(rides(3, (i) => ({ average_heartrate: hr[i] })));
+    const s = withRides(rides(3, (i) => ({ average_heartrate: hr[i] })), g.fetch);
+    const ui = render(<App services={s} />);
+    await tick(50);
+    await press(ui, ...Array(6).fill(RIGHT), "s", "s");
+    expect(header(ui.lastFrame())).toContain("▲HR");
+    const before = ui.lastFrame();
+    await press(ui, KEY.enter);
+    expect(ui.lastFrame()).toContain("[1 Overview]");
+    await press(ui, KEY.esc);
+    expect(ui.lastFrame()).toBe(before);
+    await press(ui, "s"); // still on HR: reverses it
+    expect(header(ui.lastFrame())).toContain("▼HR");
+    await press(ui, "?");
+    expect(ui.lastFrame()).toContain("choose column");
+    expect(ui.lastFrame()).toContain("sort by column / reverse");
     ui.unmount();
   });
 });

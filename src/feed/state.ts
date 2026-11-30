@@ -1,4 +1,5 @@
 import { DEFAULT_FILTERS, type Filters } from "./filter.js";
+import { DEFAULT_SORT, type FeedSort, type SortColumn } from "./sort.js";
 
 /** Feed UI state, owned by App so it survives opening a ride. */
 export interface FeedUiState {
@@ -11,6 +12,9 @@ export interface FeedUiState {
   searchOpen: boolean;
   filters: Filters;
   panelOpen: boolean;
+  sort: FeedSort;
+  /** Header column that `s` sorts by; may be dropped from the layout (see `effectiveCursor`). */
+  cursor: SortColumn;
 }
 
 export const INITIAL_FEED_STATE: FeedUiState = {
@@ -20,6 +24,8 @@ export const INITIAL_FEED_STATE: FeedUiState = {
   searchOpen: false,
   filters: DEFAULT_FILTERS,
   panelOpen: false,
+  sort: DEFAULT_SORT,
+  cursor: "date",
 };
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(Math.max(n, lo), hi);
