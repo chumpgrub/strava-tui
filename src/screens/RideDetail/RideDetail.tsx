@@ -1,9 +1,12 @@
 import { Box, Text, useInput } from "ink";
+import path from "node:path";
 import { useMemo, useState } from "react";
 import { effectiveFtp } from "../../analysis/ftp.js";
 import type { KeyHelp } from "../../components/HelpOverlay.js";
 import type { Config, Units } from "../../config.js";
 import type { CachedGear, Repo } from "../../db/repo.js";
+import { buildGpx, gpxFileName } from "../../export/gpx.js";
+import { writeGpx } from "../../export/write.js";
 import { resolveOffset } from "../../feed/state.js";
 import { rideDate } from "../../format.js";
 import { useRideDetail } from "../../hooks/useRideDetail.js";
@@ -12,6 +15,7 @@ import type { DetailService } from "../../sync/detail.js";
 import { GUTTER } from "../../render/chart.js";
 import { type ColourMetric, type PanDirection, type Viewport, centreOn, clamp, contains, fitted, pan, pointAt, zoomIn, zoomOut } from "../../render/map.js";
 import { Charts } from "./Charts.js";
+import { failureReason } from "./common.js";
 import { type Axis, axisFor, buildChartData, cursorEnd, moveByColumns } from "./chartData.js";
 import { LAPS_OVERHEAD, Laps, type LapsView, splitsFor } from "./Laps.js";
 import { Overview } from "./Overview.js";
@@ -34,6 +38,7 @@ export const RIDE_KEYS: KeyHelp = [
   ["s", "laps / splits (Laps tab)"],
   ["r", "refetch this ride"],
   ["o", "open on strava.com"],
+  ["e", "export GPX"],
   ["Esc", "back to the feed"],
 ];
 
@@ -46,6 +51,15 @@ export const stravaActivityUrl = (id: number) => `https://www.strava.com/activit
 const CHROME_ROWS = 5 + 4;
 
 type TableKey = "segments" | "laps" | "splits";
+
+type ExportMessage = { kind: "ok" | "error"; text: string };
+
+/** `path` with the home directory shortened to `~`. */
+export function tildify(p: string, home: string): string {
+  const rel = path.relative(home, p);
+  if (rel === "") return "~";
+  return rel.startsWith("..") || path.isAbsolute(rel) ? p : `~${path.sep}${rel}`;
+}
 
 function TabBar(props: { active: Tab }) {
   return (
@@ -71,7 +85,9 @@ export function RideDetail(props: {
   repo: Repo;
   detail: DetailService;
   gear: readonly CachedGear[];
-  config: Pick<Config, "units" | "ftp">;
+  config: Pick<Config, "units" | "ftp" | "export">;
+  /** Home directory, for showing export paths with `~`. */
+  home: string;
   now: Date;
   size: { columns: number; rows: number };
   openBrowser: (url: string) => unknown;
@@ -88,8 +104,11 @@ export function RideDetail(props: {
     splits: { index: 0, offset: 0 },
   });
 
+  const [exportMessage, setExportMessage] = useState<ExportMessage | null>(null);
+
   const width = Math.max(20, props.size.columns - 2);
-  const height = Math.max(4, props.size.rows - CHROME_ROWS);
+  // The export message takes a row from the tab body while it's shown.
+  const height = Math.max(4, props.size.rows - CHROME_ROWS - (exportMessage ? 1 : 0));
   const { data, stream } = rd;
   const summary = data?.ride;
   const indoor = summary ? isIndoor(summary) : false;
@@ -134,8 +153,34 @@ export function RideDetail(props: {
     }));
   };
 
+  /** Export from what's cached; never fetches. */
+  const exportGpx = (): ExportMessage => {
+    if (!data) return { kind: "error", text: "This ride is no longer cached." };
+    if (data.streamsFetchedAt === null) {
+      const err = rd.status.error;
+      return err !== undefined && !rd.loading
+        ? { kind: "error", text: `Nothing exported: the streams couldn't load because ${failureReason(err)}.` }
+        : { kind: "error", text: "Nothing exported: the streams are still loading." };
+    }
+    const gpx = buildGpx({ ride: data.ride, stream });
+    if ("error" in gpx) return { kind: "error", text: "This ride has no GPS track to export." };
+    const dir = props.config.export.directory;
+    try {
+      const file = writeGpx(dir, gpxFileName(data.ride), gpx.xml);
+      return { kind: "ok", text: `Saved GPX to ${tildify(file, props.home)}` };
+    } catch (err) {
+      return { kind: "error", text: `Couldn't export to ${tildify(dir, props.home)}: ${err instanceof Error ? err.message : String(err)}` };
+    }
+  };
+
   useInput(
     (input, key) => {
+      if (input === "e") {
+        setExportMessage(exportGpx());
+        return;
+      }
+      // Any other key clears the export message.
+      if (exportMessage) setExportMessage(null);
       const n = Number(input);
       if (Number.isInteger(n) && n >= 1 && n <= TABS.length) setTab(TABS[n - 1]!);
       else if (key.tab) {
@@ -304,6 +349,11 @@ export function RideDetail(props: {
         {device ? <Text dimColor> · {device}</Text> : null}
       </Text>
       <TabBar active={tab} />
+      {exportMessage ? (
+        <Text wrap="truncate-end" color={exportMessage.kind === "ok" ? "green" : "yellow"}>
+          {exportMessage.text}
+        </Text>
+      ) : null}
       <Box marginTop={1} flexDirection="column">
         {body}
       </Box>

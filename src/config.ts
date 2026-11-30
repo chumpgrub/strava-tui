@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { parse, TomlError } from "smol-toml";
 import { ConfigError } from "./errors.js";
 import type { Env } from "./paths.js";
@@ -24,6 +26,10 @@ export interface Config {
   lthr?: number;
   /** Maximum heart rate in bpm, used to estimate LTHR when nothing better is known. */
   maxHr?: number;
+  export: {
+    /** Absolute directory GPX exports are written to. */
+    directory: string;
+  };
 }
 
 export const DEFAULT_REDIRECT_PORT = 8723;
@@ -76,10 +82,19 @@ function invalid(file: string, key: string, expected: string): ConfigError {
   });
 }
 
+/** Expand a leading `~` against `home` and make the path absolute; undefined when it's relative. */
+function expandDir(value: string, home: string): string | undefined {
+  if (value === "~") return path.resolve(home);
+  if (value.startsWith("~/")) return path.resolve(home, value.slice(2));
+  if (path.isAbsolute(value)) return path.resolve(value);
+  return undefined;
+}
+
 /** Load config.toml (optional) and apply environment overrides. */
-export function loadConfig(opts: { file: string; env?: Env }): Config {
+export function loadConfig(opts: { file: string; env?: Env; home?: string }): Config {
   const { file } = opts;
   const env = opts.env ?? process.env;
+  const home = opts.home ?? os.homedir();
   const text = readText(file);
   const doc: Table = text === undefined ? {} : parseToml(file, text);
 
@@ -88,6 +103,7 @@ export function loadConfig(opts: { file: string; env?: Env }): Config {
     strava: { redirectPort: DEFAULT_REDIRECT_PORT },
     units: "metric",
     sync: { intervalMinutes: DEFAULT_SYNC_INTERVAL_MINUTES },
+    export: { directory: path.join(home, "Downloads") },
   };
 
   if (doc.strava !== undefined) {
@@ -152,6 +168,18 @@ export function loadConfig(opts: { file: string; env?: Env }): Config {
   if (lthr !== undefined) config.lthr = lthr;
   const maxHr = intKey("max_hr", 120, 230, "bpm");
   if (maxHr !== undefined) config.maxHr = maxHr;
+
+  if (doc.export !== undefined) {
+    if (!isTable(doc.export)) throw invalid(file, "export", "a table ([export])");
+    const v = doc.export.directory;
+    if (v !== undefined) {
+      const expected = 'a non-empty string with an absolute path or one starting with "~"';
+      if (typeof v !== "string" || v.trim() === "") throw invalid(file, "export.directory", expected);
+      const dir = expandDir(v.trim(), home);
+      if (dir === undefined) throw invalid(file, "export.directory", expected);
+      config.export.directory = dir;
+    }
+  }
 
   const envId = env.STRAVA_CLIENT_ID?.trim();
   const envSecret = env.STRAVA_CLIENT_SECRET?.trim();

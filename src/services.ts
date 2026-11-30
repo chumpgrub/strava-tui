@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import os from "node:os";
 import open from "open";
 import { effectiveLthr, resolveFtp } from "./analysis/ftp.js";
 import { StravaClient } from "./api/client.js";
@@ -30,6 +31,8 @@ export interface ServiceDeps {
 }
 
 export interface Services {
+  /** The user's home directory (a temp dir in tests). */
+  home: string;
   paths: Paths;
   config: Config;
   db: DatabaseSync;
@@ -55,9 +58,10 @@ export function createServices(deps: ServiceDeps = {}): Services {
   const clock = deps.clock ?? (() => new Date());
   const fetchFn = deps.fetch ?? fetch;
 
-  const paths = resolvePaths({ env, home: deps.home });
+  const home = deps.home ?? os.homedir();
+  const paths = resolvePaths({ env, home });
   ensureDirs(paths);
-  const config = loadConfig({ file: paths.configFile, env });
+  const config = loadConfig({ file: paths.configFile, env, home });
   const db = openDatabase(paths.dbFile);
   const repo = new Repo(db, clock);
 
@@ -94,6 +98,7 @@ export function createServices(deps: ServiceDeps = {}): Services {
   });
 
   return {
+    home,
     paths,
     config,
     db,

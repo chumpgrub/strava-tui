@@ -127,3 +127,30 @@ describe("loadConfig", () => {
     expect(typeErr.message).not.toContain(secret);
   });
 });
+
+describe("export.directory", () => {
+  test("~/rides/gpx expands against home", () => {
+    const c = loadConfig({ file: withFile('[export]\ndirectory = "~/rides/gpx"\n'), env: {}, home: "/home/ada" });
+    expect(c.export.directory).toBe("/home/ada/rides/gpx");
+  });
+
+  test("absolute paths are normalised; bare ~ is home", () => {
+    expect(loadConfig({ file: withFile('[export]\ndirectory = "/srv/gpx/"\n'), env: {}, home: "/home/ada" }).export.directory).toBe("/srv/gpx");
+    expect(loadConfig({ file: withFile('[export]\ndirectory = "~"\n'), env: {}, home: "/home/ada" }).export.directory).toBe("/home/ada");
+  });
+
+  test("defaults to ~/Downloads", () => {
+    const c = loadConfig({ file: path.join(tmpDir(), "config.toml"), env: {}, home: "/home/ada" });
+    expect(c.export.directory).toBe("/home/ada/Downloads");
+  });
+
+  test("relative path and non-strings rejected", () => {
+    for (const bad of ['[export]\ndirectory = "gpx"\n', "[export]\ndirectory = 5\n", '[export]\ndirectory = ""\n']) {
+      const file = withFile(bad);
+      const err = loadError(file);
+      expect(err.key).toBe("export.directory");
+      expect(err.message).toContain(file);
+      expect(err.message).toContain('absolute path or one starting with "~"');
+    }
+  });
+});

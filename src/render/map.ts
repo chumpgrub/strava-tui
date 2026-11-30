@@ -33,7 +33,8 @@ export interface Route {
 /** Web Mercator's latitude limit, so the poles don't project to infinity. */
 const MAX_LAT = 85.05112878;
 
-const validLatLng = (p: unknown): p is [number, number] =>
+/** A `latlng` sample with finite coordinates in range; shared by the route map and GPX export. */
+export const validLatLng = (p: unknown): p is [number, number] =>
   Array.isArray(p) &&
   typeof p[0] === "number" &&
   typeof p[1] === "number" &&

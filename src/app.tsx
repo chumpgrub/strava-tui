@@ -110,6 +110,7 @@ function SignedInShell(props: ShellProps) {
           detail={services.detail}
           gear={gear}
           config={services.config}
+          home={services.home}
           now={now}
           size={size}
           openBrowser={services.openBrowser}

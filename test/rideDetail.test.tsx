@@ -1,3 +1,5 @@
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { render } from "ink-testing-library";
 import stringWidth from "string-width";
 import { describe, expect, test, vi } from "vitest";
@@ -8,6 +10,7 @@ import { athlete } from "./helpers/fixtures.js";
 import { fakeStrava } from "./helpers/fakeStrava.js";
 import { HR_ZONES, INDOOR, OUTDOOR } from "./helpers/rides.js";
 import { signedInTokens, testServices, tmpHome } from "./helpers/services.js";
+import { tmpDir } from "./helpers/tmp.js";
 
 const KEY = { enter: "\r", esc: "\u001B", tab: "\t", shiftTab: "\u001B[Z", down: "\u001B[B" };
 const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
@@ -369,6 +372,96 @@ describe("ride detail: tabs", () => {
     await openRide(ui, 1);
     await press(ui, "6", "s");
     expect(frame(ui)).toContain("No splits are available");
+    ui.unmount();
+  });
+});
+
+describe("ride detail: GPX export", () => {
+  // Hilly Loop with a GPS track: a line heading north from London.
+  const TRACKED: Fixture = {
+    ...OUTDOOR,
+    streams: { ...OUTDOOR.streams, latlng: Array.from({ length: 3600 }, (_, i): [number, number] => [51.5 + i * 1e-5, -0.12]) },
+  };
+
+  test("e writes ~/Downloads/<date>-<slug>-<id>.gpx and shows the path; offline export sends no request", async () => {
+    let requests = 0;
+    const offline = (() => {
+      requests++;
+      return Promise.reject(new TypeError("fetch failed"));
+    }) as typeof globalThis.fetch;
+    const { s } = setup({ cached: [TRACKED], fetch: offline });
+    const ui = render(<App services={s} />);
+    await openRide(ui);
+    await tick(50);
+    const before = requests;
+    await press(ui, "e");
+    expect(frame(ui)).toContain("Saved GPX to ~/Downloads/2026-11-20-hilly-loop-1.gpx");
+    const file = path.join(s.home, "Downloads", "2026-11-20-hilly-loop-1.gpx");
+    expect(existsSync(file)).toBe(true);
+    expect(readFileSync(file, "utf8")).toContain("<name>Hilly Loop</name>");
+    expect(requests).toBe(before);
+    ui.unmount();
+  });
+
+  test("3 after an export shows Charts and clears the message", async () => {
+    const { s } = setup({ cached: [TRACKED] });
+    const ui = render(<App services={s} />);
+    await openRide(ui);
+    await press(ui, "e");
+    expect(frame(ui)).toContain("Saved GPX");
+    await press(ui, "3");
+    expect(frame(ui)).toContain("[3 Charts]");
+    expect(frame(ui)).not.toContain("Saved GPX");
+    ui.unmount();
+  });
+
+  test("while the streams are still loading nothing is written", async () => {
+    const gate = new Promise<void>(() => undefined);
+    const base = fakeStrava([OUTDOOR.summary, INDOOR.summary], { zones: HR_ZONES });
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).includes("/activities/")) await gate;
+      return base.fetch(input, init);
+    }) as typeof globalThis.fetch;
+    const { s } = setup({ fetch });
+    const ui = render(<App services={s} />);
+    await openRide(ui);
+    await press(ui, "e");
+    expect(frame(ui)).toContain("the streams are still loading");
+    expect(existsSync(path.join(s.home, "Downloads"))).toBe(false);
+    ui.unmount();
+  });
+
+  test("an indoor ride without latlng has no GPS track", async () => {
+    const { s } = setup({ cached: [OUTDOOR, INDOOR] });
+    const ui = render(<App services={s} />);
+    await openRide(ui, 1);
+    await press(ui, "e");
+    expect(frame(ui)).toContain("This ride has no GPS track to export.");
+    expect(existsSync(path.join(s.home, "Downloads"))).toBe(false);
+    ui.unmount();
+  });
+
+  test("an unwritable export directory shows the directory and the reason", async () => {
+    const root = tmpDir();
+    const blocker = path.join(root, "file");
+    writeFileSync(blocker, "x");
+    const dir = path.join(blocker, "gpx");
+    const { s } = setup({ cached: [TRACKED], config: `[export]\ndirectory = "${dir}"\n` });
+    const ui = render(<App services={s} />);
+    await openRide(ui);
+    await press(ui, "e");
+    expect(frame(ui)).toContain(`Couldn't export to ${dir}: `);
+    expect(frame(ui)).toMatch(/ENOTDIR|EEXIST|not a directory/);
+    expect(readdirSync(root)).toEqual(["file"]);
+    ui.unmount();
+  });
+
+  test("help lists e", async () => {
+    const { s } = setup({ cached: [OUTDOOR] });
+    const ui = render(<App services={s} />);
+    await openRide(ui);
+    await press(ui, "?");
+    expect(frame(ui)).toContain("export GPX");
     ui.unmount();
   });
 });
