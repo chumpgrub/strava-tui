@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { FeedRide } from "../src/db/repo.js";
 import { COLUMNS, layoutColumns, layoutWidth, rideCells } from "../src/feed/columns.js";
+import { typeOptions } from "../src/components/FilterPanel.js";
 import { applyFilters, DEFAULT_FILTERS, describeFilters, isIndoor, isValidDate, type Filters } from "../src/feed/filter.js";
 import { fuzzyMatch } from "../src/feed/fuzzy.js";
 import { DEFAULT_SORT, firstDirection, isDefaultSort, nextSort, sortRides } from "../src/feed/sort.js";
@@ -81,12 +82,12 @@ describe("filters", () => {
     expect(isIndoor(rides[1]!)).toBe(true);
     expect(isIndoor(rides[2]!)).toBe(true);
     expect(isIndoor(rides[0]!)).toBe(false);
-    expect(ids({ env: "indoor" })).toEqual([2, 3]);
-    expect(ids({ env: "outdoor" })).toEqual([1, 4, 5]);
+    expect(ids({ type: "indoor" })).toEqual([2, 3]);
+    expect(ids({ type: "outdoor" })).toEqual([1, 4, 5]);
   });
 
   test("combined with search and minimum distance", () => {
-    expect(ids({ env: "outdoor", minDistance: 50 }, "gran")).toEqual([1]);
+    expect(ids({ type: "outdoor", minDistance: 50 }, "gran")).toEqual([1]);
     expect(ids({ minDistance: 12.5 }, "")).toEqual([1, 2, 3, 4, 5]);
   });
 
@@ -110,9 +111,53 @@ describe("filters", () => {
   });
 
   test("summary", () => {
-    expect(describeFilters({ ...DEFAULT_FILTERS, env: "indoor", date: "30d", minDistance: 50 }, "metric", () => "")).toBe(
+    expect(describeFilters({ ...DEFAULT_FILTERS, type: "indoor", date: "30d", minDistance: 50 }, "metric", () => "")).toBe(
       "indoor · last 30 days · ≥ 50 km",
     );
+    expect(describeFilters({ ...DEFAULT_FILTERS, type: "mtb", date: "90d" }, "metric", () => "")).toBe("mtb · last 90 days");
+    expect(describeFilters({ ...DEFAULT_FILTERS, type: "ebike" }, "metric", () => "")).toBe("e-bike");
+  });
+});
+
+describe("type filter", () => {
+  const rides = [
+    ride({ id: 1, sportType: "Ride" }),
+    ride({ id: 2, sportType: "MountainBikeRide" }),
+    ride({ id: 3, sportType: "Ride", trainer: true }),
+    ride({ id: 4, sportType: "GravelRide" }),
+    ride({ id: 5, sportType: "VirtualRide" }),
+    ride({ id: 6, sportType: "MountainBikeRide" }),
+    ride({ id: 7, sportType: "EBikeRide" }),
+  ];
+  const ids = (f: Partial<Filters>) => applyFilters(rides, { ...DEFAULT_FILTERS, ...f }, "", ctx).map((r) => r.id);
+  const labels = (rs: Parameters<typeof typeOptions>[0], current: Filters["type"] = "all") =>
+    typeOptions(rs, current).map((o) => o.label);
+
+  test("mtb lists only outdoor MountainBikeRide rides", () => {
+    expect(ids({ type: "mtb" })).toEqual([2, 6]);
+  });
+
+  test("road excludes a trainer Ride, which is listed under indoor", () => {
+    expect(ids({ type: "road" })).toEqual([1]);
+    expect(ids({ type: "indoor" })).toEqual([3, 5]);
+  });
+
+  test("outdoor still lists every non-indoor type", () => {
+    expect(ids({ type: "outdoor" })).toEqual([1, 2, 4, 6, 7]);
+    expect(ids({ type: "all" })).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  });
+
+  test("panel offers all, indoor, outdoor, then the outdoor types present, in order", () => {
+    const cache = [ride({ sportType: "MountainBikeRide" }), ride({ sportType: "VirtualRide" }), ride({ sportType: "Ride" })];
+    expect(labels(cache)).toEqual(["all", "indoor", "outdoor", "road", "mtb"]);
+  });
+
+  test("an applied type with no rides left is still offered", () => {
+    expect(labels([ride({ sportType: "Ride" })], "gravel")).toEqual(["all", "indoor", "outdoor", "road", "gravel"]);
+  });
+
+  test("a cache of only trainer Rides offers no road", () => {
+    expect(labels([ride({ trainer: true }), ride({ id: 2, trainer: true })])).toEqual(["all", "indoor", "outdoor"]);
   });
 });
 

@@ -1,10 +1,11 @@
 import type { Units } from "../config.js";
 import type { FeedRide } from "../db/repo.js";
 import { dayNumber, distanceInUnit, distanceUnit, localToday, parseLocalDate } from "../format.js";
+import { isIndoor, OUTDOOR_TYPES, type OutdoorType, rideCategory } from "../ride.js";
 import { fuzzyMatch } from "./fuzzy.js";
 
 export type DatePreset = "all" | "30d" | "90d" | "year" | "custom";
-export type Environment = "all" | "outdoor" | "indoor";
+export type TypeFilter = "all" | "indoor" | "outdoor" | OutdoorType;
 export type BikeFilter = { kind: "any" } | { kind: "gear"; id: string } | { kind: "none" } | { kind: "unknown" };
 
 export interface Filters {
@@ -12,17 +13,26 @@ export interface Filters {
   /** Custom range, inclusive, as YYYY-MM-DD (either side optional). */
   from?: string;
   to?: string;
-  env: Environment;
+  type: TypeFilter;
   bike: BikeFilter;
   /** Minimum distance in the configured unit (km or mi). */
   minDistance?: number;
 }
 
-export const DEFAULT_FILTERS: Filters = { date: "all", env: "all", bike: { kind: "any" } };
-
-import { isIndoor } from "../ride.js";
+export const DEFAULT_FILTERS: Filters = { date: "all", type: "all", bike: { kind: "any" } };
 
 export { isIndoor };
+
+/** Label for a type filter value, e.g. "e-bike". */
+export function typeLabel(t: TypeFilter): string {
+  return OUTDOOR_TYPES.find((o) => o.id === t)?.label ?? t;
+}
+
+function matchesType(r: FeedRide, t: TypeFilter): boolean {
+  if (t === "all") return true;
+  if (t === "outdoor") return !isIndoor(r);
+  return rideCategory(r) === t;
+}
 
 /** Strict YYYY-MM-DD that names a real calendar day. */
 export function isValidDate(s: string): boolean {
@@ -34,7 +44,7 @@ export function isValidDate(s: string): boolean {
 }
 
 export function isFiltered(f: Filters): boolean {
-  return f.date !== "all" || f.env !== "all" || f.bike.kind !== "any" || (f.minDistance ?? 0) > 0;
+  return f.date !== "all" || f.type !== "all" || f.bike.kind !== "any" || (f.minDistance ?? 0) > 0;
 }
 
 export interface FilterContext {
@@ -70,8 +80,7 @@ export function applyFilters(rides: readonly FeedRide[], f: Filters, search: str
   const inRange = datePredicate(f, ctx.now);
   const min = f.minDistance ?? 0;
   return rides.filter((r) => {
-    if (f.env === "indoor" && !isIndoor(r)) return false;
-    if (f.env === "outdoor" && isIndoor(r)) return false;
+    if (!matchesType(r, f.type)) return false;
     switch (f.bike.kind) {
       case "gear":
         if (r.gearId !== f.bike.id) return false;
@@ -99,7 +108,7 @@ const DATE_LABELS: Record<Exclude<DatePreset, "custom">, string> = {
 /** One-line summary of the active filters, e.g. "indoor · last 30 days · ≥ 50 km". */
 export function describeFilters(f: Filters, units: Units, bikeName: (id: string) => string): string {
   const parts: string[] = [];
-  if (f.env !== "all") parts.push(f.env);
+  if (f.type !== "all") parts.push(typeLabel(f.type));
   if (f.date === "custom") parts.push(`${f.from || "…"} – ${f.to || "…"}`);
   else if (f.date !== "all") parts.push(DATE_LABELS[f.date]);
   if (f.bike.kind === "gear") parts.push(`bike: ${bikeName(f.bike.id)}`);

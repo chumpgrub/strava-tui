@@ -136,12 +136,35 @@ describe("feed screen", () => {
     const ui = render(<App services={s} />);
     await press(ui, "f");
     expect(ui.lastFrame()).toContain("Filters");
-    await press(ui, KEY.down, "\u001B[C", "\u001B[C", KEY.enter); // environment → indoor
+    await press(ui, KEY.down, "\u001B[C", KEY.enter); // type → indoor
     expect(ui.lastFrame()).toContain("filters: indoor");
     expect(ui.lastFrame()).not.toContain("Outdoor Gran Fondo");
     await press(ui, "/", "g", "r", "a", "n", KEY.enter);
     expect(ui.lastFrame()).toContain("Zwift Gran Fondo");
     expect(ui.lastFrame()).not.toContain("Zwift recovery");
+    ui.unmount();
+  });
+
+  test("type filter: choosing mtb lists only mtb rides", async () => {
+    const g = gated();
+    const s = seeded(0, g.fetch);
+    s.repo.upsertActivities([
+      activity({ id: 1, name: "Road loop", sport_type: "Ride", start_date: "2026-11-27T08:00:00Z", start_date_local: "2026-11-27T08:00:00Z" }),
+      activity({ id: 2, name: "Trail blast", sport_type: "MountainBikeRide", start_date: "2026-11-26T08:00:00Z", start_date_local: "2026-11-26T08:00:00Z" }),
+      activity({ id: 3, name: "Zwift climb", sport_type: "VirtualRide", start_date: "2026-11-25T08:00:00Z", start_date_local: "2026-11-25T08:00:00Z" }),
+      activity({ id: 4, name: "Forest singletrack", sport_type: "MountainBikeRide", start_date: "2026-11-24T08:00:00Z", start_date_local: "2026-11-24T08:00:00Z" }),
+    ]);
+    const ui = render(<App services={s} />);
+    // all → indoor → outdoor → road → mtb
+    await press(ui, "f", KEY.down, ...Array(4).fill("\u001B[C"), KEY.enter);
+    const f = ui.lastFrame()!;
+    expect(f).toContain("filters: mtb");
+    expect(f).toContain("Trail blast");
+    expect(f).toContain("Forest singletrack");
+    expect(f).not.toContain("Road loop");
+    expect(f).not.toContain("Zwift climb");
+    await press(ui, "f");
+    expect(ui.lastFrame()!.split("\n").find((l) => l.includes("Type"))).toMatch(/Type\s+mtb/);
     ui.unmount();
   });
 
@@ -164,7 +187,7 @@ describe("feed screen", () => {
     const open = vi.fn();
     s.openBrowser = open;
     const ui = render(<App services={s} />);
-    await press(ui, "f", KEY.down, "\u001B[C", KEY.enter); // outdoor
+    await press(ui, "f", KEY.down, "\u001B[C", "\u001B[C", KEY.enter); // type → outdoor
     await press(ui, ...Array(39).fill("j"));
     const before = ui.lastFrame();
     expect(selected(before)).toContain("Activity 40");

@@ -3,8 +3,9 @@ import { Box, Text, useInput } from "ink";
 import { useCallback, useMemo, useState } from "react";
 import type { Units } from "../config.js";
 import type { CachedGear, FeedRide } from "../db/repo.js";
-import { type BikeFilter, type DatePreset, type Environment, type Filters, isValidDate } from "../feed/filter.js";
+import { type BikeFilter, type DatePreset, type Filters, isValidDate, type TypeFilter } from "../feed/filter.js";
 import { distanceUnit } from "../format.js";
+import { OUTDOOR_TYPES, rideCategory } from "../ride.js";
 
 interface Option<T> {
   label: string;
@@ -19,11 +20,18 @@ const DATE_OPTIONS: Option<DatePreset>[] = [
   { label: "custom", value: "custom" },
 ];
 
-const ENV_OPTIONS: Option<Environment>[] = [
-  { label: "all", value: "all" },
-  { label: "outdoor", value: "outdoor" },
-  { label: "indoor", value: "indoor" },
-];
+/** All, indoor and outdoor, then the outdoor types present in the cache (plus the applied one), in display order. */
+export function typeOptions(rides: readonly FeedRide[], current: TypeFilter): Option<TypeFilter>[] {
+  const present = new Set<string | undefined>();
+  for (const r of rides) present.add(rideCategory(r));
+  const opts: Option<TypeFilter>[] = [
+    { label: "all", value: "all" },
+    { label: "indoor", value: "indoor" },
+    { label: "outdoor", value: "outdoor" },
+  ];
+  for (const t of OUTDOOR_TYPES) if (present.has(t.id) || t.id === current) opts.push({ label: t.label, value: t.id });
+  return opts;
+}
 
 const sameBike = (a: BikeFilter, b: BikeFilter) =>
   a.kind === b.kind && (a.kind !== "gear" || (b.kind === "gear" && a.id === b.id));
@@ -37,13 +45,13 @@ export function bikeOptions(gear: readonly CachedGear[], rides: readonly FeedRid
   return opts;
 }
 
-type FieldId = "date" | "from" | "to" | "env" | "bike" | "min";
+type FieldId = "date" | "from" | "to" | "type" | "bike" | "min";
 
 interface Draft {
   date: DatePreset;
   from: string;
   to: string;
-  env: Environment;
+  type: TypeFilter;
   bike: BikeFilter;
   min: string;
 }
@@ -63,18 +71,19 @@ export function FilterPanel(props: {
   onCancel: () => void;
 }) {
   const bikes = useMemo(() => bikeOptions(props.gear, props.rides), [props.gear, props.rides]);
+  const types = useMemo(() => typeOptions(props.rides, props.filters.type), [props.rides, props.filters.type]);
   const [draft, setDraft] = useState<Draft>(() => ({
     date: props.filters.date,
     from: props.filters.from ?? "",
     to: props.filters.to ?? "",
-    env: props.filters.env,
+    type: props.filters.type,
     bike: props.filters.bike,
     min: props.filters.minDistance ? String(props.filters.minDistance) : "",
   }));
   const [field, setField] = useState<FieldId>("date");
   const [errors, setErrors] = useState<Partial<Record<FieldId, string>>>({});
 
-  const fields: FieldId[] = draft.date === "custom" ? ["date", "from", "to", "env", "bike", "min"] : ["date", "env", "bike", "min"];
+  const fields: FieldId[] = draft.date === "custom" ? ["date", "from", "to", "type", "bike", "min"] : ["date", "type", "bike", "min"];
   const update = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
   // Stable, no-op-when-unchanged handlers: TextInput re-reports its value from
   // an effect whenever `onChange` changes identity.
@@ -102,7 +111,7 @@ export function FilterPanel(props: {
       date: draft.date,
       from: draft.date === "custom" && draft.from ? draft.from : undefined,
       to: draft.date === "custom" && draft.to ? draft.to : undefined,
-      env: draft.env,
+      type: draft.type,
       bike: draft.bike,
       minDistance: min > 0 ? min : undefined,
     });
@@ -117,7 +126,7 @@ export function FilterPanel(props: {
     const delta = key.rightArrow ? 1 : key.leftArrow ? -1 : 0;
     if (delta === 0) return;
     if (field === "date") update({ date: cycle(DATE_OPTIONS, draft.date, delta) });
-    else if (field === "env") update({ env: cycle(ENV_OPTIONS, draft.env, delta) });
+    else if (field === "type") update({ type: cycle(types, draft.type, delta) });
     else if (field === "bike") update({ bike: cycle(bikes, draft.bike, delta, sameBike) });
   });
 
@@ -164,8 +173,8 @@ export function FilterPanel(props: {
         </>
       )}
       <Box>
-        {label("env", "Environment")}
-        {choice("env", ENV_OPTIONS, draft.env)}
+        {label("type", "Type")}
+        {choice("type", types, draft.type)}
       </Box>
       <Box>
         {label("bike", "Bike")}
