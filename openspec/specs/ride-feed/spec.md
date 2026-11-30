@@ -86,8 +86,9 @@ The feed SHALL support these keys:
 | `G` | Jump to the last row |
 | `PgDn` / `PgUp` | Move one screen down or up |
 | `Enter` | Open the selected ride |
+| `F` | Open the Fitness screen, as described in `fitness-screen` |
 
-The selected row SHALL be highlighted across the full width of the table (every visible column and the gaps between them), and SHALL also be marked with `›`, so it stays identifiable in terminals without colour. The highlight SHALL be a subtle variation of the terminal's own background colour: slightly lighter on a dark background, slightly darker on a light one. Text on the selected row keeps its normal colours. When the terminal does not report its background, a neutral shade suited to a dark background SHALL be used, or one suited to a light background when the environment indicates one. The visible window SHALL scroll to keep the selection on screen, sized to the terminal height. The selection SHALL stop at the first and last rows, without wrapping around.
+The selected row SHALL be highlighted across the full width of the table (every visible column and the gaps between them), and SHALL also be marked with `›`, so it stays identifiable in terminals without colour. The highlight SHALL be a subtle variation of the terminal's own background colour: slightly lighter on a dark background, slightly darker on a light one. Text on the selected row keeps its normal colours. When the terminal does not report its background, a neutral shade suited to a dark background SHALL be used, or one suited to a light background when the environment indicates one. The visible window SHALL scroll to keep the selection on screen, sized to the terminal height. The selection SHALL stop at the first and last rows, without wrapping around. `F` SHALL NOT open the Fitness screen while the search box or the filter panel has focus.
 
 #### Scenario: Scrolling past the window
 - **WHEN** the screen shows 20 rows and the user presses `j` on the 20th
@@ -112,6 +113,14 @@ The selected row SHALL be highlighted across the full width of the table (every 
 #### Scenario: Top boundary
 - **WHEN** the first row is selected and the user presses `k`
 - **THEN** the selection stays on the first row
+
+#### Scenario: Open the Fitness screen
+- **WHEN** the feed is shown and the user presses `F`
+- **THEN** the Fitness screen opens
+
+#### Scenario: F typed into search
+- **WHEN** the search box is open and the user types `F`
+- **THEN** `F` is added to the search text and the Fitness screen does not open
 
 ### Requirement: Fuzzy search by name
 Pressing `/` SHALL open a search input. As the user types, the feed SHALL show only rides whose name contains the typed characters in order (case-insensitive, gaps allowed), still newest first. `Enter` SHALL close the input and keep the search applied. `Esc` SHALL close the input and clear the search. While the input is open, typed characters SHALL go to the input, not to other key bindings. A search that is applied SHALL be shown above the table, and pressing `Esc` in the feed SHALL clear it.
