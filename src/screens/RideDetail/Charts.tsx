@@ -36,7 +36,7 @@ export function chartLayout(count: number, height: number, noteRows: number): Ch
 }
 
 /** The x-axis row; on a tick label, the cursor shows as that character in inverse instead of `▲`. */
-function AxisRow(props: { unit: string; row: string; col: number }) {
+export function AxisRow(props: { unit: string; row: string; col: number }) {
   const { row, col } = props;
   const at = row[col] ?? " ";
   return (

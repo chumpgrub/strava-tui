@@ -20,6 +20,7 @@ export const FEED_KEYS: KeyHelp = [
   ["g / G", "first / last ride"],
   ["PgDn / PgUp", "one screen down / up"],
   ["Enter", "open ride"],
+  ["F", "fitness, fatigue and form"],
   ["/", "search by name"],
   ["f", "filters"],
   ["Esc", "clear search"],
@@ -39,6 +40,8 @@ export function Feed(props: {
   state: FeedUiState;
   setState: (update: (s: FeedUiState) => FeedUiState) => void;
   onOpen: (id: number) => void;
+  /** Open the Fitness screen (`F`). */
+  onFitness?: () => void;
   /** False while help is open or another screen is on top. */
   isActive: boolean;
 }) {
@@ -80,7 +83,8 @@ export function Feed(props: {
       else if (key.return) {
         const id = ids[index];
         if (id !== undefined) props.onOpen(id);
-      } else if (input === "/") setState((s) => ({ ...s, searchOpen: true }));
+      } else if (input === "F") props.onFitness?.();
+      else if (input === "/") setState((s) => ({ ...s, searchOpen: true }));
       else if (input === "f") setState((s) => ({ ...s, panelOpen: true }));
       else if (key.escape && state.search !== "") setState((s) => ({ ...s, search: "", selectedIndex: 0, offset: 0 }));
     },

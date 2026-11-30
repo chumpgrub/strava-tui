@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { rowText } from "../src/render/braille.js";
-import { GUTTER, axisRow, plotChart, TIME_STEPS, xTicks } from "../src/render/chart.js";
+import { GUTTER, ZERO_LINE_COLOR, axisRow, plotChart, TIME_STEPS, xTicks } from "../src/render/chart.js";
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);
 const fmt = (v: number) => String(Math.round(v));
@@ -119,5 +119,53 @@ describe("axis labels", () => {
     expect(axisRow([{ col: 0, label: "0" }], 5, 3)).toBe("0  ▲ ");
     // Never over a label: the view shows the cursor there as an inverse character.
     expect(axisRow([{ col: 0, label: "10" }], 5, 1)).toBe("10   ");
+  });
+});
+
+describe("plotChart with several series", () => {
+  const x = range(100);
+  const opts = { columns: 40 + GUTTER, rows: 4, kind: "line" as const, xRange: [0, 99] as const, formatY: fmt };
+
+  test("they share one y range", () => {
+    const r = plotted(plotChart([{ x, y: x.map(() => 10), color: "#a" }, { x, y: x.map(() => 50), color: "#b" }], opts));
+    expect([r.yMin, r.yMax]).toEqual([10, 50]);
+    // 50 on the top row, 10 on the bottom
+    expect(r.cells[0]!.every((c) => c.color === "#b")).toBe(true);
+    expect(r.cells[3]!.every((c) => c.color === "#a")).toBe(true);
+  });
+
+  test("later series win the cells they share", () => {
+    const r = plotted(plotChart([{ x, y: x.map(() => 20), color: "#a" }, { x, y: x.map(() => 20), color: "#b" }], opts));
+    const inkedCells = r.cells.flat().filter((c) => c.ch !== " ");
+    expect(inkedCells.length).toBeGreaterThan(0);
+    expect(inkedCells.every((c) => c.color === "#b")).toBe(true);
+  });
+
+  test("a single series in an array draws the same as on its own", () => {
+    const s = { x, y: x.map((i) => Math.sin(i / 10) * 50) };
+    expect(plotChart([s], { ...opts, color: "#c" })).toEqual(plotChart(s, { ...opts, color: "#c" }));
+  });
+
+  test("each series may have its own kind", () => {
+    const r = plotted(plotChart([{ x, y: x.map(() => 0), kind: "area" }, { x, y: x.map(() => 100) }], opts));
+    expect(r.yMin).toBe(0);
+  });
+});
+
+describe("zero line", () => {
+  const x = [0, 99];
+  const opts = { columns: 40 + GUTTER, rows: 4, kind: "line" as const, xRange: [0, 99] as const, formatY: fmt, zeroLine: true };
+  const zeroRow = (r: ReturnType<typeof plotted>) => r.cells.findIndex((row) => row.every((c) => c.color === ZERO_LINE_COLOR || c.ch !== " ") && row.some((c) => c.color === ZERO_LINE_COLOR));
+
+  test("drawn when the range crosses zero (−20 to +10)", () => {
+    const r = plotted(plotChart({ x, y: [-20, 10] }, opts));
+    const row = zeroRow(r);
+    expect(row).toBeGreaterThanOrEqual(0);
+    expect(r.cells[row]!.filter((c) => c.color === ZERO_LINE_COLOR).length).toBeGreaterThan(30);
+  });
+
+  test("not drawn when it doesn't (5 to 40)", () => {
+    const r = plotted(plotChart({ x, y: [5, 40] }, opts));
+    expect(r.cells.flat().some((c) => c.color === ZERO_LINE_COLOR)).toBe(false);
   });
 });

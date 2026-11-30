@@ -10,6 +10,7 @@ import type {
   SummaryActivity,
   SummaryGear,
 } from "../api/types.js";
+import type { LoadMethod } from "../analysis/load.js";
 
 export const RIDE_SPORT_TYPES: ReadonlySet<string> = new Set([
   "Ride",
@@ -140,6 +141,35 @@ export interface SaveCounts {
   added: number;
   updated: number;
   skipped: number;
+}
+
+/** A ride's cached training load and the inputs it was computed from. */
+export interface CachedLoad {
+  load: number | null;
+  method: LoadMethod;
+  lowConfidence: boolean;
+  ftp: number | null;
+  lthr: number | null;
+  streamsFetchedAt: string | null;
+}
+
+/** What the fitness trend needs per ride: summary fields, when streams were fetched, and any cached load. */
+export interface RideLoadRow {
+  id: number;
+  name: string;
+  sportType: string;
+  trainer: boolean;
+  startDateLocal: string;
+  distanceM: number;
+  movingTimeS: number;
+  elevationGainM: number | null;
+  avgHr: number | null;
+  streamsFetchedAt: string | null;
+  cached: CachedLoad | null;
+}
+
+export interface SaveLoad extends CachedLoad {
+  activityId: number;
 }
 
 type Row = Record<string, unknown>;
@@ -595,6 +625,78 @@ export class Repo {
       )
       .all(n) as Row[];
     return rows.map((r) => Number(r.id));
+  }
+
+  /** Ids, newest first, of up to `n` rides whose streams have never been fetched (empty sets count as fetched). */
+  ridesLackingStreams(n: number): number[] {
+    const rows = this.db
+      .prepare("SELECT id FROM activities WHERE streams_fetched_at IS NULL ORDER BY start_date_utc DESC, id DESC LIMIT ?")
+      .all(n) as Row[];
+    return rows.map((r) => Number(r.id));
+  }
+
+  /** How many cached rides have had their streams fetched, of how many. */
+  streamsProgress(): { fetched: number; total: number } {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS total, COUNT(streams_fetched_at) AS fetched FROM activities")
+      .get() as Row;
+    return { fetched: Number(row.fetched), total: Number(row.total) };
+  }
+
+  /** Every cached ride, oldest first, with the fields the fitness trend needs and its cached load, if any. */
+  listRideLoads(): RideLoadRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT a.id, a.name, a.sport_type, a.trainer, a.start_date_local, a.distance_m, a.moving_time_s,
+                a.elevation_gain_m, a.avg_hr, a.streams_fetched_at,
+                l.activity_id AS l_id, l.load, l.method, l.low_confidence, l.ftp, l.lthr,
+                l.streams_fetched_at AS l_streams
+         FROM activities a LEFT JOIN ride_loads l ON l.activity_id = a.id
+         ORDER BY a.start_date_local, a.id`,
+      )
+      .all() as Row[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      name: String(r.name),
+      sportType: String(r.sport_type),
+      trainer: Number(r.trainer) === 1,
+      startDateLocal: String(r.start_date_local),
+      distanceM: Number(r.distance_m),
+      movingTimeS: Number(r.moving_time_s),
+      elevationGainM: num(r.elevation_gain_m),
+      avgHr: num(r.avg_hr),
+      streamsFetchedAt: str(r.streams_fetched_at),
+      cached:
+        r.l_id == null
+          ? null
+          : {
+              load: num(r.load),
+              method: String(r.method) as LoadMethod,
+              lowConfidence: Number(r.low_confidence) === 1,
+              ftp: num(r.ftp),
+              lthr: num(r.lthr),
+              streamsFetchedAt: str(r.l_streams),
+            },
+    }));
+  }
+
+  /** Upsert computed loads in one transaction. Rides no longer cached are skipped. */
+  saveRideLoads(rows: readonly SaveLoad[]): void {
+    if (rows.length === 0) return;
+    this.transaction(() => {
+      const ts = this.ts();
+      const upsert = this.db.prepare(
+        `INSERT INTO ride_loads (activity_id, load, method, low_confidence, ftp, lthr, streams_fetched_at, computed_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE EXISTS (SELECT 1 FROM activities WHERE id = ?1)
+         ON CONFLICT(activity_id) DO UPDATE SET
+           load = excluded.load, method = excluded.method, low_confidence = excluded.low_confidence,
+           ftp = excluded.ftp, lthr = excluded.lthr, streams_fetched_at = excluded.streams_fetched_at,
+           computed_at = excluded.computed_at`,
+      );
+      for (const r of rows) {
+        upsert.run(r.activityId, r.load, r.method, r.lowConfidence ? 1 : 0, r.ftp, r.lthr, r.streamsFetchedAt, ts);
+      }
+    });
   }
 
   saveZones(zones: AthleteZones): void {

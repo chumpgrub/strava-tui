@@ -218,3 +218,25 @@ describe("feed screen", () => {
     ui.unmount();
   });
 });
+
+describe("feed: F", () => {
+  test("opens the Fitness screen", async () => {
+    const offline = (() => Promise.reject(new TypeError("fetch failed"))) as typeof globalThis.fetch;
+    const ui = render(<App services={seeded(5, offline)} />);
+    await tick(50);
+    await press(ui, "F");
+    await vi.waitFor(() => expect(ui.lastFrame()).toContain("estimates, computed locally"));
+    ui.unmount();
+  });
+
+  test("typed into the search box, it is search text and doesn't open the Fitness screen", async () => {
+    const offline = (() => Promise.reject(new TypeError("fetch failed"))) as typeof globalThis.fetch;
+    const ui = render(<App services={seeded(5, offline)} />);
+    await tick(50);
+    await press(ui, "/", "F");
+    await tick(100);
+    expect(ui.lastFrame()).toContain("/ F");
+    expect(ui.lastFrame()).not.toContain("estimates, computed locally");
+    ui.unmount();
+  });
+});

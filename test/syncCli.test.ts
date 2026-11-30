@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { main } from "../src/main.js";
 import { KEY_BACKFILL_BEFORE } from "../src/sync/engine.js";
 import { json } from "./helpers/fakeFetch.js";
@@ -63,6 +63,33 @@ describe("strava-tui sync", () => {
     expect(r.code).toBe(0);
     expect(r.stdout).toMatch(/^full · page 1 · /m);
     expect(r.stdout).toContain("1 removed · 39 rides cached");
+  });
+
+  test("sync command fetches no detail or streams", async () => {
+    const home = tmpHome({ tokens: signedInTokens() });
+    const fs = fakeStrava(history(30));
+    const r = await run(["sync"], home, fs.fetch);
+    expect(r.code).toBe(0);
+    // give any stray background work a chance to show up
+    await new Promise((res) => setTimeout(res, 50));
+    expect(fs.state.detailCalls).toEqual([]);
+  });
+
+  test("a TUI sync prefetches the recent rides, then backfills streams for the rest", async () => {
+    const home = tmpHome({ tokens: signedInTokens() });
+    const fs = fakeStrava(history(30));
+    const s = testServices(home, { fetch: fs.fetch });
+    s.scheduler.manual();
+    await s.scheduler.idle();
+    await vi.waitFor(() => expect(s.repo.ridesLackingStreams(100)).toEqual([]));
+    await vi.waitFor(() => expect(s.detail.isBackfilling()).toBe(false));
+    const details = fs.state.detailCalls.filter((p) => !p.endsWith("/streams"));
+    const streamCalls = fs.state.detailCalls.filter((p) => p.endsWith("/streams"));
+    expect(details).toHaveLength(20);
+    expect(streamCalls).toHaveLength(30);
+    // the backfill's ten, newest first
+    expect(streamCalls.slice(20)).toEqual(Array.from({ length: 10 }, (_, i) => `/api/v3/activities/${21 + i}/streams`));
+    s.close();
   });
 
   test("unknown flag on sync, or --full elsewhere, exits 2; help lists sync", async () => {

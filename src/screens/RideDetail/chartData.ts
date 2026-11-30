@@ -26,7 +26,8 @@ export interface ChartSeries {
 }
 
 export interface XAxis {
-  axis: Axis;
+  /** "day": the Fitness screen's date axis (x is day numbers). */
+  axis: Axis | "day";
   x: Float64Array;
   breakAfter?: Uint8Array;
   range: readonly [number, number];

@@ -11,6 +11,7 @@ import { useRateLimit } from "./hooks/useRateLimit.js";
 import { useSync } from "./hooks/useSync.js";
 import { useTerminalSize } from "./hooks/useTerminalSize.js";
 import { FEED_KEYS, Feed } from "./screens/Feed.js";
+import { FITNESS_KEYS, Fitness } from "./screens/Fitness/Fitness.js";
 import { RIDE_KEYS, RideDetail } from "./screens/RideDetail/RideDetail.js";
 import type { Services } from "./services.js";
 import { DEFAULT_THEME, type Theme, ThemeContext } from "./theme.js";
@@ -23,7 +24,7 @@ export function useServices(): Services {
   return s;
 }
 
-export type Screen = { kind: "feed" } | { kind: "ride"; id: number };
+export type Screen = { kind: "feed" } | { kind: "ride"; id: number } | { kind: "fitness" };
 
 function Header(props: { name?: string; loading: boolean }) {
   return (
@@ -53,7 +54,8 @@ function SignedInShell(props: ShellProps) {
   const sync = useSync(services.sync);
   const size = useTerminalSize();
   // Re-read the cache when a sync changes rides, or the athlete (bikes) is refreshed.
-  const { rides, gear } = useFeedRides(services.repo, `${sync.dataVersion}:${athlete.athlete?.id ?? ""}:${athlete.loading}`);
+  const dataVersion = `${sync.dataVersion}:${athlete.athlete?.id ?? ""}:${athlete.loading}`;
+  const { rides, gear } = useFeedRides(services.repo, dataVersion);
   const name = athlete.athlete && `${athlete.athlete.firstname} ${athlete.athlete.lastname}`.trim();
   const now = services.clock();
 
@@ -64,7 +66,8 @@ function SignedInShell(props: ShellProps) {
   const top = props.stack[props.stack.length - 1]!;
   const active = !focus.helpOpen;
   const units = services.config.units;
-  const screenKeys: [string, KeyHelp] = top.kind === "feed" ? ["Feed", FEED_KEYS] : ["Ride", RIDE_KEYS];
+  const screenKeys: [string, KeyHelp] =
+    top.kind === "feed" ? ["Feed", FEED_KEYS] : top.kind === "fitness" ? ["Fitness", FITNESS_KEYS] : ["Ride", RIDE_KEYS];
 
   return (
     <Layout
@@ -84,6 +87,19 @@ function SignedInShell(props: ShellProps) {
           state={props.feed}
           setState={props.setFeed}
           onOpen={(id) => props.push({ kind: "ride", id })}
+          onFitness={() => props.push({ kind: "fitness" })}
+          isActive={active}
+        />
+      ) : top.kind === "fitness" ? (
+        <Fitness
+          loads={services.loads}
+          detail={services.detail}
+          streamsProgress={() => services.repo.streamsProgress()}
+          units={units}
+          now={now}
+          size={size}
+          version={dataVersion}
+          onBack={props.pop}
           isActive={active}
         />
       ) : (

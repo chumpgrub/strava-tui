@@ -161,6 +161,22 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    // Cached training loads, with the inputs each was computed from (see fitness-trend).
+    version: 5,
+    sql: `
+      CREATE TABLE ride_loads (
+        activity_id        INTEGER PRIMARY KEY REFERENCES activities(id) ON DELETE CASCADE,
+        load               REAL,
+        method             TEXT NOT NULL,
+        low_confidence     INTEGER NOT NULL,
+        ftp                INTEGER,
+        lthr               INTEGER,
+        streams_fetched_at TEXT,
+        computed_at        TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export function schemaVersion(db: DatabaseSync): number {

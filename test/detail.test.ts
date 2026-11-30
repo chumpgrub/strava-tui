@@ -192,6 +192,141 @@ describe("DetailService", () => {
   });
 });
 
+describe("stream backfill", () => {
+  function fakeTimers() {
+    const pending: { fn: () => void; ms: number }[] = [];
+    return {
+      pending,
+      timers: { set: (fn: () => void, ms: number) => pending.push({ fn, ms }), clear: () => undefined },
+      fire: () => pending.splice(0).forEach((p) => p.fn()),
+    };
+  }
+
+  function backfillSetup(n: number) {
+    const ft = fakeTimers();
+    const clock = () => NOW;
+    const repo = new Repo(openDatabase(path.join(tmpDir(), "strava.db")), clock);
+    for (let i = 1; i <= n; i++) repo.upsertActivity(ride(i, new Date(Date.parse(OLD) - i * 3600_000).toISOString()));
+    const client = {
+      getActivity: vi.fn(async (id: number, _o?: unknown): Promise<DetailedActivity> => detail({ id })),
+      getActivityStreams: vi.fn(async (_id: number, _k?: unknown, _o?: unknown): Promise<StreamSet> => streams(60)),
+    };
+    const svc = new DetailService({ repo, client, clock, timers: ft.timers });
+    return { repo, client, svc, ...ft };
+  }
+  const streamIds = (c: { getActivityStreams: { mock: { calls: unknown[][] } } }) => c.getActivityStreams.mock.calls.map((x) => x[0]);
+
+  test("streams-only load sends no detail request", async () => {
+    const t = setup();
+    t.repo.upsertActivity(ride(1, OLD));
+    await t.svc.load(1, { priority: "background", streamsOnly: true });
+    expect(t.client.getActivity).not.toHaveBeenCalled();
+    expect(t.client.getActivityStreams).toHaveBeenCalledTimes(1);
+    expect(t.repo.getActivityDetail(1)).toMatchObject({ detail: null, streamsFetchedAt: expect.any(String) });
+  });
+
+  test("an interactive open during a streams-only load shares it, then fetches the detail", async () => {
+    const t = setup();
+    t.repo.upsertActivity(ride(1, OLD));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    t.client.getActivityStreams.mockImplementationOnce(async () => {
+      await gate;
+      return streams(60);
+    });
+    const bg = t.svc.load(1, { priority: "background", streamsOnly: true });
+    const open = t.svc.ensure(1);
+    release();
+    await Promise.all([bg, open]);
+    expect(t.client.getActivityStreams).toHaveBeenCalledTimes(1);
+    expect(t.client.getActivity).toHaveBeenCalledTimes(1);
+    expect(t.client.getActivity.mock.calls[0]![1]).toEqual({ priority: "interactive" });
+  });
+
+  test("fetches every ride lacking streams, newest first, in the background, without detail", async () => {
+    const t = backfillSetup(120);
+    t.repo.saveStreams(3, {});
+    await t.svc.backfillStreams();
+    const ids = streamIds(t.client);
+    expect(ids).toHaveLength(119);
+    expect(ids.slice(0, 4)).toEqual([1, 2, 4, 5]);
+    expect(t.client.getActivityStreams.mock.calls.every((c) => (c[2] as { priority: string }).priority === "background")).toBe(true);
+    expect(t.client.getActivity).not.toHaveBeenCalled();
+    expect(t.repo.ridesLackingStreams(500)).toEqual([]);
+  });
+
+  test("pauses at the daily limit and resumes after the reset, from the newest still lacking", async () => {
+    const t = backfillSetup(5);
+    const resetAt = new Date(NOW.getTime() + 3 * 3600_000);
+    t.client.getActivityStreams.mockImplementation(async (id: number) => {
+      if (id === 3) throw new StravaError("budget_exhausted", { resetAt });
+      return streams(60);
+    });
+    await t.svc.backfillStreams();
+    expect(streamIds(t.client)).toEqual([1, 2, 3]);
+    expect(t.pending.map((p) => p.ms)).toEqual([3 * 3600_000 + 5_000]);
+    t.client.getActivityStreams.mockImplementation(async () => streams(60));
+    t.fire();
+    await vi.waitFor(() => expect(t.repo.ridesLackingStreams(10)).toEqual([]));
+    expect(streamIds(t.client)).toEqual([1, 2, 3, 3, 4, 5]);
+  });
+
+  test("a manual activity's 404 is recorded as no streams and not requested again", async () => {
+    const t = backfillSetup(2);
+    t.client.getActivityStreams.mockImplementation(async (id: number) => {
+      if (id === 1) throw new StravaError("not_found");
+      return streams(60);
+    });
+    await t.svc.backfillStreams();
+    expect(t.repo.getActivityDetail(1)).toMatchObject({ streamsFetchedAt: expect.any(String), streamTypes: [] });
+    await t.svc.backfillStreams();
+    expect(streamIds(t.client)).toEqual([1, 2]);
+  });
+
+  test("a ride failing for its own reasons is skipped for the session", async () => {
+    const t = backfillSetup(3);
+    t.client.getActivityStreams.mockImplementation(async (id: number) => {
+      if (id === 2) throw new StravaError("server_error");
+      return streams(60);
+    });
+    await t.svc.backfillStreams();
+    expect(streamIds(t.client)).toEqual([1, 2, 3]);
+    expect(t.svc.getStatus(2).error).toBeUndefined();
+    await t.svc.backfillStreams();
+    expect(streamIds(t.client)).toEqual([1, 2, 3]);
+    expect(t.repo.ridesLackingStreams(10)).toEqual([2]);
+  });
+
+  test("offline stops it until called again, without a timer", async () => {
+    const t = backfillSetup(3);
+    t.client.getActivityStreams.mockRejectedValueOnce(new StravaError("network"));
+    await t.svc.backfillStreams();
+    expect(streamIds(t.client)).toEqual([1]);
+    expect(t.pending).toEqual([]);
+    await t.svc.backfillStreams();
+    expect(t.repo.ridesLackingStreams(10)).toEqual([]);
+  });
+
+  test("one run at a time", async () => {
+    const t = backfillSetup(3);
+    const a = t.svc.backfillStreams();
+    const b = t.svc.backfillStreams();
+    expect(b).toBe(a);
+    await a;
+    expect(streamIds(t.client)).toEqual([1, 2, 3]);
+  });
+
+  test("stop clears a pending resume", async () => {
+    const t = backfillSetup(2);
+    t.client.getActivityStreams.mockRejectedValue(new StravaError("rate_limited", { resetAt: new Date(NOW.getTime() + 60_000) }));
+    const cleared = vi.fn();
+    (t.svc as unknown as { timers: { clear: () => void } }).timers.clear = cleared;
+    await t.svc.backfillStreams();
+    t.svc.stop();
+    expect(cleared).toHaveBeenCalled();
+  });
+});
+
 describe("SyncScheduler onSyncSuccess", () => {
   test("called after a completed sync, not after a pause or failure", async () => {
     const onSyncSuccess = vi.fn();

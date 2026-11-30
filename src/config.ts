@@ -20,6 +20,10 @@ export interface Config {
   };
   /** FTP override in watts; when unset, Strava's FTP is used. */
   ftp?: number;
+  /** Lactate threshold heart rate override in bpm; when unset, it is estimated. */
+  lthr?: number;
+  /** Maximum heart rate in bpm, used to estimate LTHR when nothing better is known. */
+  maxHr?: number;
 }
 
 export const DEFAULT_REDIRECT_PORT = 8723;
@@ -135,13 +139,19 @@ export function loadConfig(opts: { file: string; env?: Env }): Config {
     }
   }
 
-  if (doc.ftp !== undefined) {
-    const n = Number(doc.ftp);
-    if (!isInteger(doc.ftp) || n < 50 || n > 1000) {
-      throw invalid(file, "ftp", "an integer from 50 to 1000 (watts)");
-    }
-    config.ftp = n;
-  }
+  const intKey = (key: string, min: number, max: number, unit: string): number | undefined => {
+    const v = doc[key];
+    if (v === undefined) return undefined;
+    const n = Number(v);
+    if (!isInteger(v) || n < min || n > max) throw invalid(file, key, `an integer from ${min} to ${max} (${unit})`);
+    return n;
+  };
+  const ftp = intKey("ftp", 50, 1000, "watts");
+  if (ftp !== undefined) config.ftp = ftp;
+  const lthr = intKey("lthr", 100, 220, "bpm");
+  if (lthr !== undefined) config.lthr = lthr;
+  const maxHr = intKey("max_hr", 120, 230, "bpm");
+  if (maxHr !== undefined) config.maxHr = maxHr;
 
   const envId = env.STRAVA_CLIENT_ID?.trim();
   const envSecret = env.STRAVA_CLIENT_SECRET?.trim();

@@ -15,3 +15,11 @@ export const ROUTE_GRADIENT = ["#3b82f6", "#22c55e", "#a3e635", "#facc15", "#f97
 
 /** Start and finish marker colours (a hint only: the glyphs carry the meaning). */
 export const MARKER_COLORS = { start: "#30a46c", finish: "#e5484d" } as const;
+
+/** Fitness screen colours: fitness and fatigue must differ; labels name each, so colour isn't the only cue. */
+export const FITNESS_COLORS = {
+  ctl: "#4aa3df",
+  atl: "#e5484d",
+  form: "#f5a524",
+  load: "#8a8f98",
+} as const;

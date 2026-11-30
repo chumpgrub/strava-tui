@@ -3,11 +3,18 @@ import { isStravaError } from "../api/errors.js";
 import type { Clock, Priority } from "../api/rateLimit.js";
 import type { StreamSet } from "../api/types.js";
 import type { Repo } from "../db/repo.js";
+import { realTimers, type Timers } from "./scheduler.js";
 
 /** Recent rides get their detail refreshed when reopened, to catch late segment matching and edits. */
 export const REFRESH_WINDOW_MS = 7 * 24 * 3600_000;
 export const REFRESH_AFTER_MS = 3600_000;
 export const PREFETCH_COUNT = 20;
+/** Rides the stream backfill asks the store for at a time. */
+export const BACKFILL_BATCH = 50;
+/** Resume a paused backfill a little after the rate-limit window resets. */
+const RESUME_SLACK_MS = 5_000;
+/** When a refusal carries no reset time, try again after this long. */
+const RESUME_FALLBACK_MS = 15 * 60_000;
 
 export interface DetailStatus {
   loading: boolean;
@@ -21,6 +28,8 @@ export interface LoadOptions {
   priority: Priority;
   /** Refetch detail and streams whatever is cached (the `r` key). */
   force?: boolean;
+  /** Fetch only the streams, if they aren't cached (the stream backfill). */
+  streamsOnly?: boolean;
 }
 
 type Client = Pick<StravaClient, "getActivity" | "getActivityStreams">;
@@ -44,6 +53,12 @@ export class DetailService {
   private readonly status = new Map<number, DetailStatus>();
   private readonly listeners = new Set<(id: number) => void>();
   private prefetching: Promise<void> | null = null;
+  private backfilling: Promise<void> | null = null;
+  private resumeTimer: unknown = null;
+  /** Rides whose streams failed for a reason of their own; not retried this session. */
+  private readonly skipped = new Set<number>();
+  private stopped = false;
+  private readonly timers: Timers;
 
   constructor(
     private readonly deps: {
@@ -52,8 +67,12 @@ export class DetailService {
       clock: Clock;
       /** Called after a ride is removed because Strava no longer has it. */
       onRideRemoved?: (id: number) => void;
+      /** Timers for resuming the backfill (tests pass fakes). */
+      timers?: Timers;
     },
-  ) {}
+  ) {
+    this.timers = deps.timers ?? realTimers;
+  }
 
   subscribe = (listener: (id: number) => void): (() => void) => {
     this.listeners.add(listener);
@@ -87,7 +106,11 @@ export class DetailService {
   load(id: number, opts: LoadOptions): Promise<void> {
     const existing = this.inFlight.get(id);
     if (existing) return existing;
-    const needs = opts.force ? { detail: true, streams: true, refresh: false } : this.needs(id);
+    const needs = opts.force
+      ? { detail: true, streams: true, refresh: false }
+      : opts.streamsOnly
+        ? { ...this.needs(id), detail: false, refresh: false }
+        : this.needs(id);
     if (!needs.detail && !needs.streams) return Promise.resolve();
 
     const p = this.fetch(id, needs, opts).then(
@@ -177,5 +200,76 @@ export class DetailService {
       this.prefetching = null;
     });
     return this.prefetching;
+  }
+
+  /** True while the stream backfill is fetching (not while it waits for a window to reset). */
+  isBackfilling(): boolean {
+    return this.backfilling !== null;
+  }
+
+  /**
+   * Fetch the streams (not the detail) of every cached ride lacking them,
+   * newest first, one at a time in the background. Stops at the rate-limit
+   * budget and resumes once the window resets; stops when offline or signed
+   * out until called again (after the next sync); skips rides that fail for
+   * other reasons for the rest of the session. One run at a time.
+   */
+  backfillStreams(): Promise<void> {
+    if (this.backfilling) return this.backfilling;
+    if (this.stopped) return Promise.resolve();
+    this.clearResume();
+    this.backfilling = (async () => {
+      const tried = new Set<number>();
+      for (;;) {
+        const exclude = this.skipped.size + tried.size;
+        const ids = this.deps.repo
+          .ridesLackingStreams(BACKFILL_BATCH + exclude)
+          .filter((id) => !this.skipped.has(id) && !tried.has(id))
+          .slice(0, BACKFILL_BATCH);
+        if (ids.length === 0) return;
+        for (const id of ids) {
+          if (this.stopped) return;
+          tried.add(id);
+          try {
+            await this.load(id, { priority: "background", streamsOnly: true });
+          } catch (err) {
+            if (isStravaError(err, "budget_exhausted") || isStravaError(err, "rate_limited")) {
+              this.scheduleResume(err.resetAt);
+              return;
+            }
+            if (isStravaError(err, "network") || isStravaError(err, "not_signed_in") || isStravaError(err, "unauthorized")) {
+              return;
+            }
+            this.skipped.add(id);
+          }
+        }
+      }
+    })().finally(() => {
+      this.backfilling = null;
+    });
+    return this.backfilling;
+  }
+
+  /** Stop the backfill and any pending resume (shutdown). */
+  stop(): void {
+    this.stopped = true;
+    this.clearResume();
+  }
+
+  private scheduleResume(resetAt: Date | undefined): void {
+    if (this.stopped) return;
+    const ms = resetAt
+      ? Math.max(0, resetAt.getTime() - this.deps.clock().getTime()) + RESUME_SLACK_MS
+      : RESUME_FALLBACK_MS;
+    this.clearResume();
+    this.resumeTimer = this.timers.set(() => {
+      this.resumeTimer = null;
+      void this.backfillStreams();
+    }, ms);
+  }
+
+  private clearResume(): void {
+    if (this.resumeTimer !== null) this.timers.clear(this.resumeTimer);
+    this.resumeTimer = null;
   }
 }

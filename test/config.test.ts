@@ -43,6 +43,34 @@ describe("loadConfig", () => {
     }
   });
 
+  test("lthr and max_hr: applied, absent by default", () => {
+    const c = loadConfig({ file: withFile("ftp = 255\nlthr = 168\nmax_hr = 188\n"), env: {} });
+    expect(c).toMatchObject({ ftp: 255, lthr: 168, maxHr: 188 });
+    const d = loadConfig({ file: path.join(tmpDir(), "config.toml"), env: {} });
+    expect(d.lthr).toBeUndefined();
+    expect(d.maxHr).toBeUndefined();
+  });
+
+  test("lthr: out of range and non-integers rejected", () => {
+    for (const bad of ["lthr = 60\n", "lthr = 221\n", "lthr = 170.5\n", 'lthr = "170"\n']) {
+      const file = withFile(bad);
+      const err = loadError(file);
+      expect(err.key).toBe("lthr");
+      expect(err.message).toContain(file);
+      expect(err.message).toContain("100 to 220");
+    }
+  });
+
+  test("max_hr: out of range and non-integers rejected", () => {
+    for (const bad of ['max_hr = "high"\n', "max_hr = 119\n", "max_hr = 231\n", "max_hr = 190.5\n"]) {
+      const file = withFile(bad);
+      const err = loadError(file);
+      expect(err.key).toBe("max_hr");
+      expect(err.message).toContain(file);
+      expect(err.message).toContain("120 to 230");
+    }
+  });
+
   test("sync.interval_minutes: 30 and 0 accepted, 2 rejected", () => {
     expect(loadConfig({ file: withFile("[sync]\ninterval_minutes = 30\n"), env: {} }).sync.intervalMinutes).toBe(30);
     expect(loadConfig({ file: withFile("[sync]\ninterval_minutes = 0\n"), env: {} }).sync.intervalMinutes).toBe(0);

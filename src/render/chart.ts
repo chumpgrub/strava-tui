@@ -14,6 +14,9 @@ export interface Series {
   y: ArrayLike<number | null | undefined>;
   /** `breakAfter[i]` set: don't join sample i to i + 1 (a pause). */
   breakAfter?: ArrayLike<number>;
+  /** This series' colour and kind, overriding the chart's (for several series on one chart). */
+  color?: string;
+  kind?: "line" | "area";
 }
 
 export interface ChartOptions {
@@ -25,6 +28,8 @@ export interface ChartOptions {
   xRange: readonly [number, number];
   formatY: (v: number) => string;
   gutter?: number;
+  /** Draw a dim line at 0 when the y range crosses it. */
+  zeroLine?: boolean;
 }
 
 export type ChartResult =
@@ -64,19 +69,30 @@ function gutterLabel(s: string, width: number): string {
   return (s.length > inner ? s.slice(0, inner) : s.padStart(inner)) + (width > 0 ? " " : "");
 }
 
-export function plotChart(series: Series, opts: ChartOptions): ChartResult {
+/** Colour of the zero line drawn on charts whose y range crosses zero. */
+export const ZERO_LINE_COLOR = "#4b5058";
+
+/**
+ * Plot one series, or several sharing one y range on the same canvas, drawn
+ * in order (later series win cells they share). With `zeroLine`, a dim
+ * horizontal line marks 0 when the range crosses it.
+ */
+export function plotChart(input: Series | readonly Series[], opts: ChartOptions): ChartResult {
   const gutter = opts.gutter ?? GUTTER;
   const plotColumns = opts.columns - gutter;
   if (opts.rows < 2 || opts.columns < gutter + 4) return { fits: false };
+  const list: readonly Series[] = Array.isArray(input) ? input : [input as Series];
 
-  const n = Math.min(series.x.length, series.y.length);
   let yMin = Infinity;
   let yMax = -Infinity;
-  for (let i = 0; i < n; i++) {
-    const v = series.y[i];
-    if (usable(v) && Number.isFinite(series.x[i]!)) {
-      if (v < yMin) yMin = v;
-      if (v > yMax) yMax = v;
+  for (const series of list) {
+    const n = Math.min(series.x.length, series.y.length);
+    for (let i = 0; i < n; i++) {
+      const v = series.y[i];
+      if (usable(v) && Number.isFinite(series.x[i]!)) {
+        if (v < yMin) yMin = v;
+        if (v > yMax) yMax = v;
+      }
     }
   }
   if (yMin === Infinity) return { fits: true, empty: true };
@@ -87,38 +103,45 @@ export function plotChart(series: Series, opts: ChartOptions): ChartResult {
   const dx = (x: number) => xToColumn(x, opts.xRange, dotW);
   const dy = (v: number) => (yMax === yMin ? Math.floor(dotH / 2) : Math.round(((yMax - v) / (yMax - yMin)) * (dotH - 1)));
 
-  // Area charts: the highest (smallest y) dot reached in each column, then filled down.
-  const top = opts.kind === "area" ? new Int32Array(dotW).fill(dotH) : null;
-  const reach = (x: number, y: number) => {
-    if (top && x >= 0 && x < dotW && y < top[x]!) top[x] = y;
-  };
+  if (opts.zeroLine && yMin < 0 && yMax > 0) canvas.line(0, dy(0), dotW - 1, dy(0), ZERO_LINE_COLOR);
 
-  let px = -1;
-  let py = -1;
-  let joined = false;
-  for (let i = 0; i < n; i++) {
-    const v = series.y[i];
-    const xv = series.x[i]!;
-    if (!usable(v) || !Number.isFinite(xv)) {
-      joined = false;
-      continue;
-    }
-    const x = dx(xv);
-    const y = dy(v);
-    if (top) {
-      if (joined && x !== px) {
-        // Interpolate the top edge over the columns between the two samples.
-        const step = x > px ? 1 : -1;
-        for (let c = px + step; c !== x; c += step) reach(c, Math.round(py + ((y - py) * (c - px)) / (x - px)));
+  for (const series of list) {
+    const color = series.color ?? opts.color;
+    const kind = series.kind ?? opts.kind;
+    const n = Math.min(series.x.length, series.y.length);
+    // Area charts: the highest (smallest y) dot reached in each column, then filled down.
+    const top = kind === "area" ? new Int32Array(dotW).fill(dotH) : null;
+    const reach = (x: number, y: number) => {
+      if (top && x >= 0 && x < dotW && y < top[x]!) top[x] = y;
+    };
+
+    let px = -1;
+    let py = -1;
+    let joined = false;
+    for (let i = 0; i < n; i++) {
+      const v = series.y[i];
+      const xv = series.x[i]!;
+      if (!usable(v) || !Number.isFinite(xv)) {
+        joined = false;
+        continue;
       }
-      reach(x, y);
-    } else if (joined) canvas.line(px, py, x, y, opts.color);
-    else canvas.set(x, y, opts.color);
-    px = x;
-    py = y;
-    joined = !series.breakAfter?.[i];
+      const x = dx(xv);
+      const y = dy(v);
+      if (top) {
+        if (joined && x !== px) {
+          // Interpolate the top edge over the columns between the two samples.
+          const step = x > px ? 1 : -1;
+          for (let c = px + step; c !== x; c += step) reach(c, Math.round(py + ((y - py) * (c - px)) / (x - px)));
+        }
+        reach(x, y);
+      } else if (joined) canvas.line(px, py, x, y, color);
+      else canvas.set(x, y, color);
+      px = x;
+      py = y;
+      joined = !series.breakAfter?.[i];
+    }
+    if (top) for (let c = 0; c < dotW; c++) if (top[c]! < dotH) canvas.fillDown(c, top[c]!, color);
   }
-  if (top) for (let c = 0; c < dotW; c++) if (top[c]! < dotH) canvas.fillDown(c, top[c]!, opts.color);
 
   const labels = Array.from({ length: opts.rows }, (_, r) =>
     gutterLabel(r === 0 ? opts.formatY(yMax) : r === opts.rows - 1 ? opts.formatY(yMin) : "", gutter),

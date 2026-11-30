@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import open from "open";
+import { effectiveLthr, resolveFtp } from "./analysis/ftp.js";
 import { StravaClient } from "./api/client.js";
 import { type Clock, RateLimiter } from "./api/rateLimit.js";
 import type { FetchFn } from "./auth/constants.js";
@@ -10,6 +11,7 @@ import { TokenStore } from "./auth/tokenStore.js";
 import { type Config, loadConfig } from "./config.js";
 import { openDatabase } from "./db/open.js";
 import { Repo } from "./db/repo.js";
+import { LoadService, type Thresholds } from "./fitness/loads.js";
 import { type Env, ensureDirs, type Paths, resolvePaths } from "./paths.js";
 import { DetailService } from "./sync/detail.js";
 import { SyncEngine } from "./sync/engine.js";
@@ -38,6 +40,8 @@ export interface Services {
   client: StravaClient;
   sync: SyncEngine;
   detail: DetailService;
+  /** Training loads for the Fitness screen, cached and kept current. */
+  loads: LoadService;
   scheduler: SyncScheduler;
   fetch: FetchFn;
   clock: Clock;
@@ -70,14 +74,23 @@ export function createServices(deps: ServiceDeps = {}): Services {
   });
   const client = new StravaClient({ tokens, limiter, fetch: fetchFn, sleep: deps.sleep });
   const sync = new SyncEngine({ repo, client, clock });
-  const detail = new DetailService({ repo, client, clock, onRideRemoved: () => sync.notifyRidesChanged() });
-  // The scheduler only drives the TUI; `strava-tui sync` runs the engine directly, without prefetch.
+  const detail = new DetailService({ repo, client, clock, timers: deps.timers, onRideRemoved: () => sync.notifyRidesChanged() });
+  const thresholds = (): Thresholds => {
+    const athleteId = tokenStore.read()?.athleteId;
+    const athlete = (athleteId === undefined ? undefined : repo.getAthlete(athleteId)) ?? repo.getAthlete();
+    return {
+      ftp: resolveFtp(config.ftp, athlete?.ftp),
+      lthr: effectiveLthr(config.lthr, repo.getZones()?.zones, config.maxHr),
+    };
+  };
+  const loads = new LoadService({ repo, thresholds });
+  // The scheduler only drives the TUI; `strava-tui sync` runs the engine directly, without prefetch or stream backfill.
   const scheduler = new SyncScheduler({
     engine: sync,
     intervalMinutes: config.sync.intervalMinutes,
     clock,
     timers: deps.timers,
-    onSyncSuccess: () => void detail.prefetch(),
+    onSyncSuccess: () => void detail.prefetch().then(() => detail.backfillStreams()),
   });
 
   return {
@@ -91,12 +104,15 @@ export function createServices(deps: ServiceDeps = {}): Services {
     client,
     sync,
     detail,
+    loads,
     scheduler,
     fetch: fetchFn,
     clock,
     openBrowser: deps.openBrowser ?? ((url) => open(url)),
     close: () => {
       scheduler.stop();
+      detail.stop();
+      loads.stop();
       db.close();
     },
   };
