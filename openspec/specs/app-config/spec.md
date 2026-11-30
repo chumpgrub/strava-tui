@@ -34,8 +34,9 @@ The system SHALL read an optional TOML config file named `config.toml` in the co
 | `ftp` | integer, 50 to 1000 (watts) | none (use Strava's FTP) |
 | `lthr` | integer, 100 to 220 (bpm) | none (estimate it) |
 | `max_hr` | integer, 120 to 230 (bpm) | none |
+| `export.directory` | string: an absolute path, or one starting with `~` | `~/Downloads` |
 
-A `sync.interval_minutes` of `0` SHALL turn off interval syncing in the TUI. When `ftp` is set, it SHALL override the athlete's FTP from Strava, as described in `ride-metrics`. When `lthr` is set, it SHALL be used as the lactate threshold heart rate, and `max_hr` SHALL be used to estimate it otherwise, as described in `ride-metrics`. A missing config file SHALL NOT be an error; defaults apply.
+A `sync.interval_minutes` of `0` SHALL turn off interval syncing in the TUI. When `ftp` is set, it SHALL override the athlete's FTP from Strava, as described in `ride-metrics`. When `lthr` is set, it SHALL be used as the lactate threshold heart rate, and `max_hr` SHALL be used to estimate it otherwise, as described in `ride-metrics`. A leading `~` in `export.directory` SHALL be expanded to the user's home directory; GPX exports are written there, as described in `gpx-export`. A missing config file SHALL NOT be an error; defaults apply.
 
 #### Scenario: Config file absent
 - **WHEN** no `config.toml` exists
@@ -64,6 +65,18 @@ A `sync.interval_minutes` of `0` SHALL turn off interval syncing in the TUI. Whe
 #### Scenario: Max HR not an integer
 - **WHEN** `config.toml` sets `max_hr = "high"`
 - **THEN** the command exits non-zero with a message that names `max_hr`, the config file path, and the allowed range (120 to 230)
+
+#### Scenario: Export directory applied
+- **WHEN** `config.toml` sets `export.directory = "~/rides/gpx"` and the home directory is `/home/ada`
+- **THEN** the loaded configuration has an export directory of `/home/ada/rides/gpx`
+
+#### Scenario: Export directory default
+- **WHEN** `config.toml` doesn't set `export.directory` and the home directory is `/home/ada`
+- **THEN** the export directory is `/home/ada/Downloads`
+
+#### Scenario: Export directory relative
+- **WHEN** `config.toml` sets `export.directory = "gpx"`
+- **THEN** the command exits non-zero with a message that names `export.directory`, the config file path, and that an absolute path or one starting with `~` is expected
 
 ### Requirement: Environment overrides for credentials
 The system SHALL let the environment variables `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET` override the matching config file values.

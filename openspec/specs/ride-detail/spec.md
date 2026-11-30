@@ -36,9 +36,10 @@ The screen SHALL show a tab bar with six tabs in this order: Overview, Map, Char
 | `s` | On the Laps tab, toggle between laps and splits |
 | `r` | Refetch this ride's detail and streams (in addition to starting a sync) |
 | `o` | Open the ride's Strava page in the browser |
+| `e` | Export the ride as a GPX file, as described in `gpx-export` |
 | `Esc` | Return to the feed |
 
-A ride SHALL always open on the Overview tab, with the chart cursor at the start of the ride, the x axis set to distance, the route uncoloured and the map at 1×. The cursor is shared by the Charts and Map tabs. The cursor position, x axis, route colour, zoom and pan SHALL be kept when switching tabs within the same ride. The help overlay SHALL list these keys when it is opened on the ride detail screen. `Esc` SHALL return to the feed with the same selection, search, filters and scroll position as before the ride was opened.
+A ride SHALL always open on the Overview tab, with the chart cursor at the start of the ride, the x axis set to distance, the route uncoloured and the map at 1×. The cursor is shared by the Charts and Map tabs. The cursor position, x axis, route colour, zoom and pan SHALL be kept when switching tabs within the same ride. After `e`, the screen SHALL show, on one line below the tab bar, the path of the saved file or why nothing was saved; the line SHALL stay until the next key press. The help overlay SHALL list these keys when it is opened on the ride detail screen. `Esc` SHALL return to the feed with the same selection, search, filters and scroll position as before the ride was opened.
 
 #### Scenario: Number keys switch tabs
 - **WHEN** the ride is on the Overview tab and the user presses `4`
@@ -67,6 +68,14 @@ A ride SHALL always open on the Overview tab, with the chart cursor at the start
 #### Scenario: Map state kept across tabs
 - **WHEN** the user colours the route by heart rate and zooms to 4× on the Map tab, switches to the Overview tab, then presses `2`
 - **THEN** the Map tab is still coloured by heart rate at 4×
+
+#### Scenario: Export with e
+- **WHEN** the ride's streams are cached with a GPS track and the user presses `e`
+- **THEN** the GPX file is written and the screen shows its path, for example `Saved GPX to ~/Downloads/2026-11-20-hilly-loop-1.gpx`
+
+#### Scenario: Export message cleared
+- **WHEN** the export message is shown and the user presses `3`
+- **THEN** the Charts tab is shown and the export message is gone
 
 ### Requirement: Detail loading and error states
 While a ride's detail or streams are being fetched, every tab that needs them SHALL show a loading indicator, and the Overview SHALL show every stat that the cached summary provides. When a fetch fails, the affected tabs SHALL show a short reason (offline, rate-limited until a given time, not signed in, or a server error) and that `r` retries. When Strava reports that the ride no longer exists, the screen SHALL say the ride was deleted on Strava, the ride SHALL be removed from the cache, and `Esc` SHALL return to the feed. Cached detail SHALL be shown without waiting for a background refresh.
