@@ -24,8 +24,8 @@ The screen SHALL show a tab bar with six tabs in this order: Overview, Map, Char
 |---|---|
 | `1`–`6` | Switch to that tab |
 | `Tab` / `Shift+Tab` | Next / previous tab, wrapping around |
-| `j` / `↓`, `k` / `↑` | Move the selection in the active tab's table |
-| `g` / `G` | Jump to the first / last row of the active tab's table, or on the Charts and Map tabs move the cursor to the start / end |
+| `j` / `↓`, `k` / `↑` | Move the selection in the active tab's table, or in the segment history's effort table |
+| `g` / `G` | Jump to the first / last row of the active tab's table (or the segment history's effort table), or on the Charts and Map tabs move the cursor to the start / end |
 | `h` / `←`, `l` / `→` | On the Charts and Map tabs, move the cursor one chart column left / right |
 | `H` / `L` | On the Charts tab, move the cursor ten columns left / right; on the Map tab, pan west / east |
 | `J` / `K` | On the Map tab, pan south / north |
@@ -34,12 +34,13 @@ The screen SHALL show a tab bar with six tabs in this order: Overview, Map, Char
 | `c` | On the Map tab, cycle the route colour |
 | `x` | On the Charts tab, toggle the x axis between distance and time |
 | `s` | On the Laps tab, toggle between laps and splits |
+| `Enter` | On the Segments tab, open the selected segment's history, as described in `segment-history` |
 | `r` | Refetch this ride's detail and streams (in addition to starting a sync) |
 | `o` | Open the ride's Strava page in the browser |
 | `e` | Export the ride as a GPX file, as described in `gpx-export` |
-| `Esc` | Return to the feed |
+| `Esc` | Close the segment history when it is open; otherwise return to the feed |
 
-A ride SHALL always open on the Overview tab, with the chart cursor at the start of the ride, the x axis set to distance, the route uncoloured and the map at 1×. The cursor is shared by the Charts and Map tabs. The cursor position, x axis, route colour, zoom and pan SHALL be kept when switching tabs within the same ride. After `e`, the screen SHALL show, on one line below the tab bar, the path of the saved file or why nothing was saved; the line SHALL stay until the next key press. The help overlay SHALL list these keys when it is opened on the ride detail screen. `Esc` SHALL return to the feed with the same selection, search, filters and scroll position as before the ride was opened.
+A ride SHALL always open on the Overview tab, with the chart cursor at the start of the ride, the x axis set to distance, the route uncoloured and the map at 1×. The cursor is shared by the Charts and Map tabs. The cursor position, x axis, route colour, zoom and pan SHALL be kept when switching tabs within the same ride. After `e`, the screen SHALL show, on one line below the tab bar, the path of the saved file or why nothing was saved; the line SHALL stay until the next key press. The help overlay SHALL list these keys when it is opened on the ride detail screen. When the segment history is not open, `Esc` SHALL return to the feed with the same selection, search, filters and scroll position as before the ride was opened.
 
 #### Scenario: Number keys switch tabs
 - **WHEN** the ride is on the Overview tab and the user presses `4`
@@ -76,6 +77,10 @@ A ride SHALL always open on the Overview tab, with the chart cursor at the start
 #### Scenario: Export message cleared
 - **WHEN** the export message is shown and the user presses `3`
 - **THEN** the Charts tab is shown and the export message is gone
+
+#### Scenario: Esc closes the segment history first
+- **WHEN** the segment history is open on the Segments tab and the user presses `Esc`
+- **THEN** the Segments table is shown again, and a second `Esc` returns to the feed
 
 ### Requirement: Detail loading and error states
 While a ride's detail or streams are being fetched, every tab that needs them SHALL show a loading indicator, and the Overview SHALL show every stat that the cached summary provides. When a fetch fails, the affected tabs SHALL show a short reason (offline, rate-limited until a given time, not signed in, or a server error) and that `r` retries. When Strava reports that the ride no longer exists, the screen SHALL say the ride was deleted on Strava, the ride SHALL be removed from the cache, and `Esc` SHALL return to the feed. Cached detail SHALL be shown without waiting for a background refresh.
@@ -270,7 +275,7 @@ While a ride's streams are being fetched, the Charts tab SHALL show a loading in
 - **THEN** the tab says the streams couldn't be loaded because the app is offline and that `r` retries
 
 ### Requirement: Segments tab
-The Segments tab SHALL list the ride's segment efforts in the order they occurred, with these columns: badge, segment name, distance, average grade, elapsed time, average heart rate, and average power (indoor rides only; blank for outdoor rides). The badge SHALL show `PR` for a personal-record rank of 1, `2nd` or `3rd` for ranks 2 and 3, and 🏆 with the rank for a KOM/QOM rank from 1 to 10; when an effort has both, both SHALL show. The table SHALL fit the terminal width by truncating the segment name with `…` and dropping average power, then average HR, then average grade, when needed. It SHALL scroll to keep the selected row visible. Above the table, the tab SHALL show the number of efforts and the number of PRs. When the ride has no segment efforts, the tab SHALL say so.
+The Segments tab SHALL list the ride's segment efforts in the order they occurred, with these columns: badge, segment name, distance, average grade, elapsed time, average heart rate, and average power (indoor rides only; blank for outdoor rides). The badge SHALL show `PR` for a personal-record rank of 1, `2nd` or `3rd` for ranks 2 and 3, and 🏆 with the rank for a KOM/QOM rank from 1 to 10; when an effort has both, both SHALL show. The table SHALL fit the terminal width by truncating the segment name with `…` and dropping average power, then average HR, then average grade, when needed. It SHALL scroll to keep the selected row visible. Above the table, the tab SHALL show the number of efforts and the number of PRs. When the ride has no segment efforts, the tab SHALL say so. `Enter` SHALL open the selected segment's history in place of the table, as described in `segment-history`; closing it SHALL show the table again with the same selection and scroll position.
 
 #### Scenario: PR badges
 - **WHEN** a ride has efforts with PR ranks 1, 3 and none
@@ -283,6 +288,14 @@ The Segments tab SHALL list the ride's segment efforts in the order they occurre
 #### Scenario: Indoor ride without segments
 - **WHEN** a `VirtualRide` has no segment efforts
 - **THEN** the Segments tab says the ride has no segments
+
+#### Scenario: Enter opens the history
+- **WHEN** the Segments tab has "Col de Test" selected and the user presses `Enter`
+- **THEN** the tab shows the history of "Col de Test" in place of the table
+
+#### Scenario: Table kept after the history
+- **WHEN** the user selects the 12th effort, opens its history and presses `Esc`
+- **THEN** the Segments table shows the 12th effort selected, scrolled as before
 
 ### Requirement: Zones tab
 The Zones tab SHALL show time in heart-rate zones for any ride with a heart-rate stream, and time in power zones for indoor rides with a watts stream, as defined in `ride-metrics`. Each zone SHALL be one row with the zone number, its range, a horizontal bar scaled to the largest zone, the time spent, and the share of the total as a percentage. When a section cannot be computed, it SHALL be replaced by a muted note saying why: no heart-rate data, no heart-rate zones set on Strava, no power data, or no FTP. Outdoor rides SHALL show no power section.
