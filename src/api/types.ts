@@ -114,6 +114,8 @@ export interface DetailedActivity extends SummaryActivity {
   calories?: number;
   device_name?: string | null;
   max_watts?: number;
+  /** The detail's `map` adds the full-resolution `polyline`. */
+  map?: { id?: string; summary_polyline?: string | null; polyline?: string | null };
   segment_efforts?: DetailedSegmentEffort[];
   laps?: Lap[];
 }

@@ -4,9 +4,8 @@ import { BrailleView } from "../../components/BrailleView.js";
 import type { Units } from "../../config.js";
 import type { RideDetailState } from "../../hooks/useRideDetail.js";
 import { GUTTER, axisRow, plotChart, xTicks } from "../../render/chart.js";
-import { ACCENT } from "../../render/palette.js";
-import { type Axis, type ChartData, axisFor, columnOf, readoutAt } from "./chartData.js";
-import { Muted, pending } from "./common.js";
+import { type Axis, type ChartData, axisFor, columnOf } from "./chartData.js";
+import { Muted, Readout, pending } from "./common.js";
 
 /** Rows a chart needs at least: its label plus 3 plot rows. */
 const MIN_CHART_ROWS = 4;
@@ -94,19 +93,10 @@ export function Charts(props: {
 
   const col = columnOf(ax, props.cursor, plotColumns);
   const ticks = xTicks(ax.range, plotColumns, ax.formatTick, ax.steps);
-  const readout = readoutAt(chart, props.cursor, props.units);
 
   return (
     <Box flexDirection="column">
-      <Text wrap="truncate-end">
-        <Text color={ACCENT}>▸ </Text>
-        {readout.map((e, i) => (
-          <Text key={e.label}>
-            {i > 0 ? <Text dimColor> · </Text> : null}
-            {e.value === null ? <Text dimColor>—</Text> : <Text bold={i < 2}>{e.value}</Text>}
-          </Text>
-        ))}
-      </Text>
+      <Readout chart={chart} cursor={props.cursor} units={props.units} />
       {props.axisNote && <Muted>Distance isn't available for this ride, so charts are against time.</Muted>}
       {plots.map((p, i) => {
         const s = chart.series[i]!;

@@ -10,11 +10,12 @@ import { useRideDetail } from "../../hooks/useRideDetail.js";
 import { isIndoor } from "../../ride.js";
 import type { DetailService } from "../../sync/detail.js";
 import { GUTTER } from "../../render/chart.js";
+import { type ColourMetric, type PanDirection, type Viewport, centreOn, clamp, contains, fitted, pan, pointAt, zoomIn, zoomOut } from "../../render/map.js";
 import { Charts } from "./Charts.js";
 import { type Axis, axisFor, buildChartData, cursorEnd, moveByColumns } from "./chartData.js";
 import { LAPS_OVERHEAD, Laps, type LapsView, splitsFor } from "./Laps.js";
 import { Overview } from "./Overview.js";
-import { Placeholder } from "./Placeholder.js";
+import { RouteMap, buildMapData, mapSize, nextMetric } from "./RouteMap.js";
 import { SEGMENT_OVERHEAD, Segments } from "./Segments.js";
 import { Zones } from "./Zones.js";
 
@@ -22,9 +23,13 @@ export const RIDE_KEYS: KeyHelp = [
   ["1–6", "switch tab"],
   ["Tab / S-Tab", "next / previous tab"],
   ["j / ↓, k / ↑", "move in the table"],
-  ["g / G", "first / last row (chart start / end)"],
-  ["h / ←, l / →", "move the chart cursor"],
-  ["H / L", "move the chart cursor 10 columns"],
+  ["g / G", "first / last row (cursor start / end)"],
+  ["h / ←, l / →", "move the cursor (Charts, Map)"],
+  ["H / L", "cursor 10 columns (Charts), pan west / east (Map)"],
+  ["J / K", "pan south / north (Map)"],
+  ["+ / =, -", "zoom in / out (Map)"],
+  ["0", "reset the map view"],
+  ["c", "cycle the route colour (Map)"],
   ["x", "charts against distance / time"],
   ["s", "laps / splits (Laps tab)"],
   ["r", "refetch this ride"],
@@ -96,6 +101,15 @@ export function RideDetail(props: {
   // The chart cursor is a stream sample index, so it survives axis toggles and resizes (and the map can follow it).
   const [cursor, setCursor] = useState<{ index: number; axis: Axis }>({ index: 0, axis: "distance" });
   const [axisNote, setAxisNote] = useState(false);
+  const mapData = useMemo(
+    () => buildMapData(stream, { detail: data?.detail, summaryPolyline: data?.ride.summaryPolyline ?? null, indoor }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `stream` is rebuilt with `data`
+    [data, stream, indoor],
+  );
+  // Map state, kept across tabs: no colour and the fitted view (null) when a ride opens.
+  const [colourMetric, setColourMetric] = useState<ColourMetric | null>(null);
+  const [viewport, setViewport] = useState<Viewport | null>(null);
+  const metric = colourMetric && mapData.metrics.includes(colourMetric) ? colourMetric : null;
   const splits = useMemo(
     () => (tab === "Laps" && lapsView === "splits" ? splitsFor({ ...rd, data, stream }, units) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `rd` is rebuilt every render; `data` and `stream` are what matter
@@ -132,7 +146,38 @@ export function RideDetail(props: {
       // `r` also starts a sync, through the global handler.
       else if (input === "r") void props.detail.load(props.id, { priority: "interactive", force: true }).catch(() => undefined);
       else if (input === "s" && tab === "Laps") setLapsView((v) => (v === "laps" ? "splits" : "laps"));
-      else if (tab === "Charts") {
+      else if (tab === "Map") {
+        const route = mapData.route;
+        if (!route) return;
+        const size = mapSize(width, height);
+        const v = viewport ?? fitted(route);
+        const view = (next: Viewport) => next !== v && setViewport(clamp(next, route, size));
+        const PAN: Record<string, PanDirection> = { H: "west", J: "south", K: "north", L: "east" };
+        if (input === "c") setColourMetric(nextMetric(metric, mapData.metrics));
+        else if (input === "+" || input === "=") view(zoomIn(v));
+        else if (input === "-") view(zoomOut(v));
+        else if (input === "0") setViewport(null);
+        else if (PAN[input]) view(pan(v, PAN[input], route, size));
+        else {
+          // The cursor needs points matched to samples.
+          if (!chart || !route.matched) return;
+          const ax = axisFor(chart, cursor.axis);
+          const index =
+            input === "h" || key.leftArrow
+              ? moveByColumns(ax, cursor.index, -1, width - GUTTER)
+              : input === "l" || key.rightArrow
+                ? moveByColumns(ax, cursor.index, 1, width - GUTTER)
+                : input === "g"
+                  ? 0
+                  : input === "G"
+                    ? cursorEnd(chart)
+                    : null;
+          if (index === null) return;
+          setCursor((c) => ({ ...c, index }));
+          const pt = pointAt(route, index);
+          if (pt && !contains(viewport, route, size, pt)) setViewport(centreOn(v, pt, route, size));
+        }
+      } else if (tab === "Charts") {
         if (!chart) return;
         const ax = axisFor(chart, cursor.axis);
         const plotColumns = width - GUTTER;
@@ -185,10 +230,34 @@ export function RideDetail(props: {
   let body: React.ReactNode;
   switch (tab) {
     case "Overview":
-      body = <Overview rd={rd} units={units} width={width} height={height} ftp={ftp} chart={chart} />;
+      body = (
+        <Overview
+          rd={rd}
+          units={units}
+          width={width}
+          height={height}
+          screenColumns={props.size.columns}
+          ftp={ftp}
+          chart={chart}
+          route={mapData.route}
+        />
+      );
       break;
     case "Map":
-      body = <Placeholder what="The route map" />;
+      body = (
+        <RouteMap
+          rd={rd}
+          map={mapData}
+          metric={metric}
+          viewport={viewport}
+          cursor={chart ? Math.min(cursor.index, chart.length - 1) : 0}
+          chart={chart}
+          units={units}
+          width={width}
+          height={height}
+          indoor={indoor}
+        />
+      );
       break;
     case "Charts":
       body = (

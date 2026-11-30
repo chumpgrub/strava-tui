@@ -40,18 +40,21 @@ export class BrailleCanvas {
     this.colors = new Array<string | undefined>(this.columns * this.rows);
   }
 
-  /** Set one dot. Dots outside the canvas are ignored. */
-  set(x: number, y: number, color?: string): void {
+  /**
+   * Set one dot. Dots outside the canvas are ignored. A `null` colour clears
+   * the cell's colour (the default foreground wins over earlier writes).
+   */
+  set(x: number, y: number, color?: string | null): void {
     x = Math.round(x);
     y = Math.round(y);
     if (x < 0 || y < 0 || x >= this.dotWidth || y >= this.dotHeight) return;
     const i = (y >> 2) * this.columns + (x >> 1);
     this.bits[i]! |= DOT_BITS[y & 3]![x & 1]!;
-    if (color !== undefined) this.colors[i] = color;
+    if (color !== undefined) this.colors[i] = color ?? undefined;
   }
 
   /** A straight line between two dots (Bresenham), clipped to the canvas. */
-  line(x0: number, y0: number, x1: number, y1: number, color?: string): void {
+  line(x0: number, y0: number, x1: number, y1: number, color?: string | null): void {
     x0 = Math.round(x0);
     y0 = Math.round(y0);
     x1 = Math.round(x1);
@@ -103,12 +106,15 @@ export const rowText = (row: readonly Cell[]): string => row.map((c) => c.ch).jo
 
 /**
  * Merge adjacent cells with the same colour into runs. The `overlay` column,
- * when given, renders inverse (the chart cursor).
+ * when given, renders inverse (the chart cursor). The `mark`, when given,
+ * replaces one cell with its glyph in inverse (the map cursor).
  */
-export function toRuns(row: readonly Cell[], overlay?: number): Run[] {
+export function toRuns(row: readonly Cell[], overlay?: number, mark?: { col: number; ch: string }): Run[] {
   const runs: Run[] = [];
-  row.forEach((cell, i) => {
-    const inverse = i === overlay;
+  row.forEach((orig, i) => {
+    const marked = mark !== undefined && i === mark.col;
+    const cell: Cell = marked ? { ch: mark.ch } : orig;
+    const inverse = i === overlay || marked;
     const last = runs[runs.length - 1];
     // A blank cell shows no colour, so it can join whatever run precedes it.
     const joins = last !== undefined && Boolean(last.inverse) === inverse && (cell.ch === " " || last.color === cell.color);

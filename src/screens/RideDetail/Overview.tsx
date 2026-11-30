@@ -8,10 +8,23 @@ import { distance, duration, elevation, grouped, speed } from "../../format.js";
 import type { RideDetailState } from "../../hooks/useRideDetail.js";
 import { isIndoor } from "../../ride.js";
 import { plotChart } from "../../render/chart.js";
+import { type Route, drawRoute } from "../../render/map.js";
 import type { ChartData } from "./chartData.js";
 
 const PROFILE_ROWS = 5;
 const PROFILE_MIN_ROWS = 3;
+/** The route map beside the grid needs this many screen columns, and at least this many rows. */
+const MAP_MIN_SCREEN = 100;
+const MAP_MIN_ROWS = 4;
+const MAP_MAX_COLUMNS = 40;
+
+/** The small fitted, uncoloured route map with start and finish markers; null when it doesn't fit. */
+function SmallMap(props: { route: Route; columns: number; rows: number }) {
+  const { route, columns, rows } = props;
+  const drawing = useMemo(() => drawRoute(route, { columns, rows, viewport: null }), [route, columns, rows]);
+  if (!drawing.fits) return null;
+  return <BrailleView cells={drawing.cells} />;
+}
 
 /** Altitude against distance, or null when there's no altitude or distance stream. */
 function ElevationProfile(props: { chart: ChartData | null; width: number; rows: number }) {
@@ -39,8 +52,11 @@ export function Overview(props: {
   units: Units;
   width: number;
   height: number;
+  /** The terminal width, which decides whether the route map fits beside the grid. */
+  screenColumns: number;
   ftp: number | null;
   chart: ChartData | null;
+  route: Route | null;
 }) {
   const { data, loading } = props.rd;
   if (!data) return null;
@@ -89,11 +105,26 @@ export function Overview(props: {
   }
 
   const description = d?.description?.trim();
+  // On a wide screen, the route map sits to the right of the grid, as tall as the grid at its reduced width.
+  const mapCols = Math.min(MAP_MAX_COLUMNS, Math.floor(props.screenColumns / 3));
+  const gridWithMap = props.width - mapCols - 1;
+  const mapRows = statGridRows(stats.length, gridWithMap);
+  const showMap = props.route !== null && props.screenColumns >= MAP_MIN_SCREEN && mapRows >= MAP_MIN_ROWS;
+  const gridWidth = showMap ? gridWithMap : props.width;
   // The grid and FTP note come first; the profile takes up to 5 of the rows left (plus its top margin).
-  const profileRows = Math.min(PROFILE_ROWS, props.height - statGridRows(stats.length, props.width) - (ftpNote ? 1 : 0) - 1);
+  const profileRows = Math.min(PROFILE_ROWS, props.height - statGridRows(stats.length, gridWidth) - (ftpNote ? 1 : 0) - 1);
   return (
     <Box flexDirection="column">
-      <StatGrid stats={stats} width={props.width} />
+      {showMap ? (
+        <Box>
+          <Box width={gridWidth} marginRight={1} flexShrink={0}>
+            <StatGrid stats={stats} width={gridWidth} />
+          </Box>
+          <SmallMap route={props.route!} columns={mapCols} rows={mapRows} />
+        </Box>
+      ) : (
+        <StatGrid stats={stats} width={props.width} />
+      )}
       {ftpNote && (
         <Text dimColor>No FTP known: set it on Strava, or with the `ftp` key in config.toml, for IF and TSS.</Text>
       )}

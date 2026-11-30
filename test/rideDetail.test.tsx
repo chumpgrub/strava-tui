@@ -82,10 +82,10 @@ describe("ride detail: navigation", () => {
     expect(frame(ui)).toContain("[6 Laps]");
     await press(ui, "2");
     expect(frame(ui)).toContain("[2 Map]");
-    expect(frame(ui)).toContain("isn't available yet");
+    expect(frame(ui)).toContain("no GPS route");
     await press(ui, "3");
     expect(frame(ui)).toContain("[3 Charts]");
-    expect(frame(ui)).not.toContain("isn't available yet");
+    expect(frame(ui)).not.toContain("no GPS route");
     ui.unmount();
   });
 
@@ -96,7 +96,11 @@ describe("ride detail: navigation", () => {
     await press(ui, "?");
     expect(frame(ui)).toContain("switch tab");
     expect(frame(ui)).toContain("laps / splits");
-    expect(frame(ui)).toContain("move the chart cursor");
+    expect(frame(ui)).toContain("move the cursor (Charts, Map)");
+    expect(frame(ui)).toContain("pan south / north");
+    expect(frame(ui)).toContain("zoom in / out");
+    expect(frame(ui)).toContain("reset the map view");
+    expect(frame(ui)).toContain("cycle the route colour");
     expect(frame(ui)).toContain("charts against distance / time");
     expect(frame(ui)).toContain("sync with Strava now");
     ui.unmount();

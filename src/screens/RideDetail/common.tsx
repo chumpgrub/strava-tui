@@ -1,6 +1,9 @@
 import { Spinner } from "@inkjs/ui";
 import { Text } from "ink";
 import { isStravaError } from "../../api/errors.js";
+import type { Units } from "../../config.js";
+import { ACCENT } from "../../render/palette.js";
+import { type ChartData, readoutAt } from "./chartData.js";
 
 const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 
@@ -49,4 +52,20 @@ export function pending(have: boolean, loading: boolean, error: unknown): React.
 
 export function Muted(props: { children: React.ReactNode }) {
   return <Text dimColor>{props.children}</Text>;
+}
+
+/** The readout line at the chart cursor: distance, time, then each series' value. Shared by the Charts and Map tabs. */
+export function Readout(props: { chart: ChartData; cursor: number; units: Units }) {
+  const readout = readoutAt(props.chart, props.cursor, props.units);
+  return (
+    <Text wrap="truncate-end">
+      <Text color={ACCENT}>▸ </Text>
+      {readout.map((e, i) => (
+        <Text key={e.label}>
+          {i > 0 ? <Text dimColor> · </Text> : null}
+          {e.value === null ? <Text dimColor>—</Text> : <Text bold={i < 2}>{e.value}</Text>}
+        </Text>
+      ))}
+    </Text>
+  );
 }
