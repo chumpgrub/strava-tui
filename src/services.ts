@@ -88,13 +88,13 @@ export function createServices(deps: ServiceDeps = {}): Services {
     };
   };
   const loads = new LoadService({ repo, thresholds });
-  // The scheduler only drives the TUI; `strava-tui sync` runs the engine directly, without prefetch or stream backfill.
+  // The scheduler only drives the TUI; `strava-tui sync` runs the engine directly, without prefetch or the stream and detail backfill.
   const scheduler = new SyncScheduler({
     engine: sync,
     intervalMinutes: config.sync.intervalMinutes,
     clock,
     timers: deps.timers,
-    onSyncSuccess: () => void detail.prefetch().then(() => detail.backfillStreams()),
+    onSyncSuccess: () => void detail.prefetch().then(() => detail.backfill()),
   });
 
   return {

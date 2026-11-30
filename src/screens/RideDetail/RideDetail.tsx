@@ -21,6 +21,8 @@ import { LAPS_OVERHEAD, Laps, type LapsView, splitsFor } from "./Laps.js";
 import { Overview } from "./Overview.js";
 import { RouteMap, buildMapData, mapSize, nextMetric } from "./RouteMap.js";
 import { SEGMENT_OVERHEAD, Segments } from "./Segments.js";
+import { SegmentHistory, historyLayout, useSegmentEfforts } from "./SegmentHistory.js";
+import { buildSegmentHistory } from "./historyData.js";
 import { Zones } from "./Zones.js";
 
 export const RIDE_KEYS: KeyHelp = [
@@ -36,10 +38,11 @@ export const RIDE_KEYS: KeyHelp = [
   ["c", "cycle the route colour (Map)"],
   ["x", "charts against distance / time"],
   ["s", "laps / splits (Laps tab)"],
+  ["Enter", "segment history (Segments)"],
   ["r", "refetch this ride"],
   ["o", "open on strava.com"],
   ["e", "export GPX"],
-  ["Esc", "back to the feed"],
+  ["Esc", "close the segment history, or back to the feed"],
 ];
 
 export const TABS = ["Overview", "Map", "Charts", "Segments", "Zones", "Laps"] as const;
@@ -53,6 +56,9 @@ const CHROME_ROWS = 5 + 4;
 type TableKey = "segments" | "laps" | "splits";
 
 type ExportMessage = { kind: "ok" | "error"; text: string };
+
+/** The open segment history: the segment, the effort it was opened from, and the selected effort. */
+type HistoryState = { segmentId: number; fromEffortId: string; effortId: string; offset: number };
 
 /** `path` with the home directory shortened to `~`. */
 export function tildify(p: string, home: string): string {
@@ -105,6 +111,7 @@ export function RideDetail(props: {
   });
 
   const [exportMessage, setExportMessage] = useState<ExportMessage | null>(null);
+  const [history, setHistory] = useState<HistoryState | null>(null);
 
   const width = Math.max(20, props.size.columns - 2);
   // The export message takes a row from the tab body while it's shown.
@@ -134,6 +141,31 @@ export function RideDetail(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `rd` is rebuilt every render; `data` and `stream` are what matter
     [data, stream, units, tab, lapsView],
   );
+
+  const historyOpen = tab === "Segments" && history !== null;
+  const segmentEfforts = useSegmentEfforts(props.repo, props.detail, historyOpen ? history.segmentId : null);
+  const historyData = useMemo(
+    () => (history ? buildSegmentHistory(segmentEfforts.efforts, history.fromEffortId) : null),
+    [segmentEfforts, history?.fromEffortId],
+  );
+  /** The history's selected row and scroll offset, resolved from the selected effort's ID. */
+  const historySel = (() => {
+    if (!history || !historyData) return { index: 0, offset: 0, rows: 1 };
+    const len = historyData.rows.length;
+    const rows = Math.max(1, historyLayout(height, historyData.timed).tableRows);
+    const index = Math.max(0, historyData.rows.findIndex((e) => e.id === history.effortId));
+    return { index, offset: resolveOffset(history.offset, index, rows, len), rows };
+  })();
+  const moveHistory = (i: number) => {
+    if (!history || !historyData || historyData.rows.length === 0) return;
+    const index = Math.min(Math.max(i, 0), historyData.rows.length - 1);
+    const offset = resolveOffset(historySel.offset, index, historySel.rows, historyData.rows.length);
+    setHistory({ ...history, effortId: historyData.rows[index]!.id, offset });
+  };
+  const changeTab = (t: Tab) => {
+    if (t !== tab) setHistory(null);
+    setTab(t);
+  };
 
   const table: { key: TableKey; length: number; height: number } | null =
     tab === "Segments"
@@ -181,12 +213,26 @@ export function RideDetail(props: {
       }
       // Any other key clears the export message.
       if (exportMessage) setExportMessage(null);
+      if (historyOpen) {
+        const cur = historySel.index;
+        if (key.escape) return setHistory(null);
+        if (input === "j" || key.downArrow) return moveHistory(cur + 1);
+        if (input === "k" || key.upArrow) return moveHistory(cur - 1);
+        if (input === "g") return moveHistory(0);
+        if (input === "G") return moveHistory(Number.MAX_SAFE_INTEGER);
+        // Anything else is handled as usual; switching tabs closes the history.
+      }
       const n = Number(input);
-      if (Number.isInteger(n) && n >= 1 && n <= TABS.length) setTab(TABS[n - 1]!);
+      if (Number.isInteger(n) && n >= 1 && n <= TABS.length) changeTab(TABS[n - 1]!);
       else if (key.tab) {
         const i = TABS.indexOf(tab);
-        setTab(TABS[(i + (key.shift ? TABS.length - 1 : 1)) % TABS.length]!);
+        changeTab(TABS[(i + (key.shift ? TABS.length - 1 : 1)) % TABS.length]!);
       } else if (key.escape) props.onBack();
+      else if (key.return && tab === "Segments" && !historyOpen) {
+        const efforts = rd.data?.detail ? rd.data.efforts : [];
+        const e = efforts[Math.min(sel.segments.index, efforts.length - 1)];
+        if (e) setHistory({ segmentId: e.segmentId, fromEffortId: e.id, effortId: e.id, offset: 0 });
+      }
       else if (input === "o") void Promise.resolve(props.openBrowser(stravaActivityUrl(props.id))).catch(() => undefined);
       // `r` also starts a sync, through the global handler.
       else if (input === "r") void props.detail.load(props.id, { priority: "interactive", force: true }).catch(() => undefined);
@@ -319,7 +365,21 @@ export function RideDetail(props: {
       );
       break;
     case "Segments":
-      body = <Segments rd={rd} units={units} width={width - 2} height={height} {...selFor("segments")} />;
+      body =
+        history && historyData ? (
+          <SegmentHistory
+            history={historyData}
+            progress={segmentEfforts.progress}
+            selectedIndex={historySel.index}
+            offset={historySel.offset}
+            units={units}
+            now={props.now}
+            width={width - 2}
+            height={height}
+          />
+        ) : (
+          <Segments rd={rd} units={units} width={width - 2} height={height} {...selFor("segments")} />
+        );
       break;
     case "Zones":
       body = <Zones rd={rd} width={width} zones={props.repo.getZones()?.zones} configFtp={props.config.ftp} stravaFtp={stravaFtp} />;

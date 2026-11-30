@@ -75,20 +75,24 @@ describe("strava-tui sync", () => {
     expect(fs.state.detailCalls).toEqual([]);
   });
 
-  test("a TUI sync prefetches the recent rides, then backfills streams for the rest", async () => {
+  test("a TUI sync prefetches the recent rides, then backfills streams, then detail, for the rest", async () => {
     const home = tmpHome({ tokens: signedInTokens() });
     const fs = fakeStrava(history(30));
     const s = testServices(home, { fetch: fs.fetch });
     s.scheduler.manual();
     await s.scheduler.idle();
     await vi.waitFor(() => expect(s.repo.ridesLackingStreams(100)).toEqual([]));
+    await vi.waitFor(() => expect(s.repo.ridesLackingDetail(100)).toEqual([]));
     await vi.waitFor(() => expect(s.detail.isBackfilling()).toBe(false));
     const details = fs.state.detailCalls.filter((p) => !p.endsWith("/streams"));
     const streamCalls = fs.state.detailCalls.filter((p) => p.endsWith("/streams"));
-    expect(details).toHaveLength(20);
+    expect(details).toHaveLength(30);
     expect(streamCalls).toHaveLength(30);
-    // the backfill's ten, newest first
+    // the backfill's ten, newest first: streams, then detail
     expect(streamCalls.slice(20)).toEqual(Array.from({ length: 10 }, (_, i) => `/api/v3/activities/${21 + i}/streams`));
+    expect(details.slice(20)).toEqual(Array.from({ length: 10 }, (_, i) => `/api/v3/activities/${21 + i}`));
+    const order = fs.state.detailCalls;
+    expect(order.indexOf("/api/v3/activities/21")).toBeGreaterThan(order.indexOf("/api/v3/activities/30/streams"));
     s.close();
   });
 

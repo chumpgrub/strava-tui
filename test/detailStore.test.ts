@@ -121,6 +121,76 @@ describe("cached ride detail", () => {
   });
 });
 
+describe("efforts on a segment", () => {
+  const seg = (id: number) => ({ id, name: "Col de Test", distance: 2100, average_grade: 6.1 });
+  const ride = (id: number, date: string, over: Partial<ReturnType<typeof activity>> = {}) =>
+    activity({ id, name: `Ride ${id}`, start_date: `${date}T07:00:00Z`, start_date_local: `${date}T07:00:00Z`, ...over });
+
+  function seeded() {
+    const t = repo();
+    t.r.upsertActivity(ride(1, "2026-11-20"));
+    t.r.upsertActivity(ride(2, "2026-09-01", { sport_type: "VirtualRide", trainer: true }));
+    t.r.upsertActivity(ride(3, "2026-06-03"));
+    t.r.saveActivityDetail(1, detail({ id: 1, segment_efforts: [effort({ id: 11, segment: seg(77), start_date_local: "2026-11-20T07:30:00Z" })] }));
+    t.r.saveActivityDetail(
+      2,
+      detail({
+        id: 2,
+        segment_efforts: [
+          effort({ id: 21, segment: seg(77), start_date_local: "2026-09-01T07:20:00Z" }),
+          effort({ id: 22, segment: seg(78), start_date_local: "2026-09-01T07:40:00Z" }),
+          effort({ id: 23, segment: seg(77), start_date_local: "2026-09-01T08:10:00Z" }),
+        ],
+      }),
+    );
+    t.r.saveActivityDetail(3, detail({ id: 3, segment_efforts: [effort({ id: 31, segment: seg(77), start_date_local: "2026-06-03T07:15:00Z" })] }));
+    return t;
+  }
+
+  test("across rides, newest first, with the ride's name and type", () => {
+    const { r } = seeded();
+    const efforts = r.segmentEfforts(77);
+    expect(efforts.map((e) => e.id)).toEqual(["11", "23", "21", "31"]);
+    expect(efforts[1]).toMatchObject({ activityId: 2, rideName: "Ride 2", sportType: "VirtualRide", trainer: true, segmentId: 77 });
+    expect(efforts[0]).toMatchObject({ activityId: 1, rideName: "Ride 1", sportType: "Ride", trainer: false });
+  });
+
+  test("other segments are left out", () => {
+    const { r } = seeded();
+    expect(r.segmentEfforts(77).map((e) => e.id)).not.toContain("22");
+    expect(r.segmentEfforts(78).map((e) => e.id)).toEqual(["22"]);
+  });
+
+  test("a removed ride's efforts are gone", () => {
+    const { r } = seeded();
+    r.deleteRide(2);
+    expect(r.segmentEfforts(77).map((e) => e.id)).toEqual(["11", "31"]);
+  });
+
+  test("rides without detail, newest first, and the detail coverage", () => {
+    const { r } = repo();
+    r.upsertActivity(ride(1, "2026-11-20"));
+    r.upsertActivity(ride(2, "2026-09-01"));
+    r.upsertActivity(ride(3, "2026-06-03"));
+    r.saveActivityDetail(1, detail({ id: 1 }));
+    r.saveStreams(2, streams(5));
+    expect(r.ridesLackingDetail(10)).toEqual([2, 3]);
+    expect(r.detailProgress()).toEqual({ fetched: 1, total: 3 });
+  });
+
+  test("rides without detail are limited to the newest", () => {
+    const { r } = repo();
+    const start = Date.parse("2026-11-20T07:00:00Z");
+    r.upsertActivities(
+      Array.from({ length: 500 }, (_, i) => {
+        const d = new Date(start - i * 86_400_000).toISOString();
+        return activity({ id: i + 1, start_date: d, start_date_local: d });
+      }),
+    );
+    expect(r.ridesLackingDetail(50)).toEqual(Array.from({ length: 50 }, (_, i) => i + 1));
+  });
+});
+
 describe("migration 3", () => {
   test("upgrade from v2 keeps rides, with no detail cached", () => {
     const db = new DatabaseSync(":memory:");

@@ -246,12 +246,14 @@ describe("stream backfill", () => {
   test("fetches every ride lacking streams, newest first, in the background, without detail", async () => {
     const t = backfillSetup(120);
     t.repo.saveStreams(3, {});
-    await t.svc.backfillStreams();
+    await t.svc.backfill();
     const ids = streamIds(t.client);
     expect(ids).toHaveLength(119);
     expect(ids.slice(0, 4)).toEqual([1, 2, 4, 5]);
     expect(t.client.getActivityStreams.mock.calls.every((c) => (c[2] as { priority: string }).priority === "background")).toBe(true);
-    expect(t.client.getActivity).not.toHaveBeenCalled();
+    // the detail phase only starts once every stream is fetched
+    const lastStream = Math.max(...t.client.getActivityStreams.mock.invocationCallOrder);
+    expect(t.client.getActivity.mock.invocationCallOrder.every((n) => n > lastStream)).toBe(true);
     expect(t.repo.ridesLackingStreams(500)).toEqual([]);
   });
 
@@ -262,7 +264,7 @@ describe("stream backfill", () => {
       if (id === 3) throw new StravaError("budget_exhausted", { resetAt });
       return streams(60);
     });
-    await t.svc.backfillStreams();
+    await t.svc.backfill();
     expect(streamIds(t.client)).toEqual([1, 2, 3]);
     expect(t.pending.map((p) => p.ms)).toEqual([3 * 3600_000 + 5_000]);
     t.client.getActivityStreams.mockImplementation(async () => streams(60));
@@ -277,9 +279,9 @@ describe("stream backfill", () => {
       if (id === 1) throw new StravaError("not_found");
       return streams(60);
     });
-    await t.svc.backfillStreams();
+    await t.svc.backfill();
     expect(t.repo.getActivityDetail(1)).toMatchObject({ streamsFetchedAt: expect.any(String), streamTypes: [] });
-    await t.svc.backfillStreams();
+    await t.svc.backfill();
     expect(streamIds(t.client)).toEqual([1, 2]);
   });
 
@@ -289,10 +291,10 @@ describe("stream backfill", () => {
       if (id === 2) throw new StravaError("server_error");
       return streams(60);
     });
-    await t.svc.backfillStreams();
+    await t.svc.backfill();
     expect(streamIds(t.client)).toEqual([1, 2, 3]);
     expect(t.svc.getStatus(2).error).toBeUndefined();
-    await t.svc.backfillStreams();
+    await t.svc.backfill();
     expect(streamIds(t.client)).toEqual([1, 2, 3]);
     expect(t.repo.ridesLackingStreams(10)).toEqual([2]);
   });
@@ -300,17 +302,17 @@ describe("stream backfill", () => {
   test("offline stops it until called again, without a timer", async () => {
     const t = backfillSetup(3);
     t.client.getActivityStreams.mockRejectedValueOnce(new StravaError("network"));
-    await t.svc.backfillStreams();
+    await t.svc.backfill();
     expect(streamIds(t.client)).toEqual([1]);
     expect(t.pending).toEqual([]);
-    await t.svc.backfillStreams();
+    await t.svc.backfill();
     expect(t.repo.ridesLackingStreams(10)).toEqual([]);
   });
 
   test("one run at a time", async () => {
     const t = backfillSetup(3);
-    const a = t.svc.backfillStreams();
-    const b = t.svc.backfillStreams();
+    const a = t.svc.backfill();
+    const b = t.svc.backfill();
     expect(b).toBe(a);
     await a;
     expect(streamIds(t.client)).toEqual([1, 2, 3]);
@@ -321,9 +323,133 @@ describe("stream backfill", () => {
     t.client.getActivityStreams.mockRejectedValue(new StravaError("rate_limited", { resetAt: new Date(NOW.getTime() + 60_000) }));
     const cleared = vi.fn();
     (t.svc as unknown as { timers: { clear: () => void } }).timers.clear = cleared;
-    await t.svc.backfillStreams();
+    await t.svc.backfill();
     t.svc.stop();
     expect(cleared).toHaveBeenCalled();
+  });
+});
+
+describe("detail backfill", () => {
+  function fakeTimers() {
+    const pending: { fn: () => void; ms: number }[] = [];
+    return {
+      pending,
+      timers: { set: (fn: () => void, ms: number) => pending.push({ fn, ms }), clear: () => undefined },
+      fire: () => pending.splice(0).forEach((p) => p.fn()),
+    };
+  }
+
+  /** `n` old rides, newest first by id, all with streams cached unless `withStreams` is false. */
+  function detailSetup(n: number, withStreams = true) {
+    const ft = fakeTimers();
+    const clock = () => NOW;
+    const repo = new Repo(openDatabase(path.join(tmpDir(), "strava.db")), clock);
+    for (let i = 1; i <= n; i++) {
+      repo.upsertActivity(ride(i, new Date(Date.parse(OLD) - i * 3600_000).toISOString()));
+      if (withStreams) repo.saveStreams(i, streams(5));
+    }
+    const client = {
+      getActivity: vi.fn(async (id: number, _o?: unknown): Promise<DetailedActivity> => detail({ id })),
+      getActivityStreams: vi.fn(async (_id: number, _k?: unknown, _o?: unknown): Promise<StreamSet> => streams(60)),
+    };
+    const removed = vi.fn();
+    const svc = new DetailService({ repo, client, clock, timers: ft.timers, onRideRemoved: removed });
+    return { repo, client, svc, removed, ...ft };
+  }
+  const detailIds = (c: { getActivity: { mock: { calls: unknown[][] } } }) => c.getActivity.mock.calls.map((x) => x[0]);
+
+  test("a detail-only load sends no streams request and saves the efforts", async () => {
+    const t = setup();
+    t.repo.upsertActivity(ride(1, OLD));
+    await t.svc.load(1, { priority: "background", detailOnly: true });
+    expect(t.client.getActivityStreams).not.toHaveBeenCalled();
+    expect(t.repo.getActivityDetail(1)).toMatchObject({ streamsFetchedAt: null, detailFetchedAt: expect.any(String) });
+    expect(t.repo.getActivityDetail(1)!.efforts).toHaveLength(2);
+  });
+
+  test("a detail-only load of a recent ride with stale detail doesn't refresh it", async () => {
+    const t = setup();
+    t.repo.upsertActivity(ride(1, RECENT));
+    t.setNow(new Date(NOW.getTime() - 2 * 3600_000));
+    t.repo.saveActivityDetail(1, detail({ id: 1 }));
+    t.setNow(NOW);
+    await t.svc.load(1, { priority: "background", detailOnly: true });
+    expect(t.client.getActivity).not.toHaveBeenCalled();
+  });
+
+  test("fetches the detail of older rides lacking it, newest first, in the background, without streams", async () => {
+    const t = detailSetup(120);
+    t.repo.saveActivityDetail(3, detail({ id: 3 }));
+    await t.svc.backfill();
+    const ids = detailIds(t.client);
+    expect(ids).toHaveLength(119);
+    expect(ids.slice(0, 4)).toEqual([1, 2, 4, 5]);
+    expect(t.client.getActivity.mock.calls.every((c) => (c[1] as { priority: string }).priority === "background")).toBe(true);
+    expect(t.client.getActivityStreams).not.toHaveBeenCalled();
+    expect(t.repo.ridesLackingDetail(500)).toEqual([]);
+  });
+
+  test("no detail is fetched until every ride has its streams", async () => {
+    const t = detailSetup(4, false);
+    let streamsLeftAtFirstDetail: number | undefined;
+    t.client.getActivity.mockImplementation(async (id: number) => {
+      streamsLeftAtFirstDetail ??= t.repo.ridesLackingStreams(10).length;
+      return detail({ id });
+    });
+    await t.svc.backfill();
+    expect(streamsLeftAtFirstDetail).toBe(0);
+    expect(detailIds(t.client)).toEqual([1, 2, 3, 4]);
+  });
+
+  test("pauses at the budget and resumes from the newest ride still lacking detail", async () => {
+    const t = detailSetup(5);
+    const resetAt = new Date(NOW.getTime() + 3 * 3600_000);
+    t.client.getActivity.mockImplementation(async (id: number) => {
+      if (id === 3) throw new StravaError("budget_exhausted", { resetAt });
+      return detail({ id });
+    });
+    await t.svc.backfill();
+    expect(detailIds(t.client)).toEqual([1, 2, 3]);
+    expect(t.pending.map((p) => p.ms)).toEqual([3 * 3600_000 + 5_000]);
+    t.client.getActivity.mockImplementation(async (id: number) => detail({ id }));
+    t.fire();
+    await vi.waitFor(() => expect(t.repo.ridesLackingDetail(10)).toEqual([]));
+    expect(detailIds(t.client)).toEqual([1, 2, 3, 3, 4, 5]);
+  });
+
+  test("a 404 removes the ride and the backfill carries on", async () => {
+    const t = detailSetup(3);
+    t.client.getActivity.mockImplementation(async (id: number) => {
+      if (id === 2) throw new StravaError("not_found");
+      return detail({ id });
+    });
+    await t.svc.backfill();
+    expect(detailIds(t.client)).toEqual([1, 2, 3]);
+    expect(t.repo.getActivity(2)).toBeUndefined();
+    expect(t.removed).toHaveBeenCalledWith(2);
+    expect(t.repo.ridesLackingDetail(10)).toEqual([]);
+  });
+
+  test("offline stops it until called again, without a timer", async () => {
+    const t = detailSetup(3);
+    t.client.getActivity.mockRejectedValueOnce(new StravaError("network"));
+    await t.svc.backfill();
+    expect(detailIds(t.client)).toEqual([1]);
+    expect(t.pending).toEqual([]);
+    await t.svc.backfill();
+    expect(t.repo.ridesLackingDetail(10)).toEqual([]);
+  });
+
+  test("a ride failing for its own reasons is skipped for the session", async () => {
+    const t = detailSetup(3);
+    t.client.getActivity.mockImplementation(async (id: number) => {
+      if (id === 2) throw new StravaError("server_error");
+      return detail({ id });
+    });
+    await t.svc.backfill();
+    await t.svc.backfill();
+    expect(detailIds(t.client)).toEqual([1, 2, 3]);
+    expect(t.repo.ridesLackingDetail(10)).toEqual([2]);
   });
 });
 

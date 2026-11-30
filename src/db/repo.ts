@@ -108,6 +108,14 @@ export interface CachedEffort {
   startDateLocal: string | null;
 }
 
+/** A cached effort on a segment, with the ride it belongs to. */
+export interface SegmentEffortRow extends CachedEffort {
+  activityId: number;
+  rideName: string;
+  sportType: string;
+  trainer: boolean;
+}
+
 export interface CachedLap {
   lapIndex: number;
   distanceM: number | null;
@@ -195,6 +203,26 @@ type FeedTuple = [
 
 const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
 const str = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
+
+function effortFromRow(r: Row): CachedEffort {
+  return {
+    id: String(r.id),
+    segmentId: Number(r.segment_id),
+    name: String(r.name),
+    effortIndex: Number(r.effort_index),
+    startIndex: num(r.start_index),
+    endIndex: num(r.end_index),
+    distanceM: num(r.distance_m),
+    avgGrade: num(r.avg_grade),
+    elapsedTimeS: num(r.elapsed_time_s),
+    movingTimeS: num(r.moving_time_s),
+    avgHr: num(r.avg_hr),
+    avgWatts: num(r.avg_watts),
+    prRank: num(r.pr_rank),
+    komRank: num(r.kom_rank),
+    startDateLocal: str(r.start_date_local),
+  };
+}
 
 export class Repo {
   constructor(
@@ -568,25 +596,7 @@ export class Repo {
       .get(id) as Row;
     const efforts = (
       this.db.prepare("SELECT * FROM segment_efforts WHERE activity_id = ? ORDER BY effort_index").all(id) as Row[]
-    ).map(
-      (r): CachedEffort => ({
-        id: String(r.id),
-        segmentId: Number(r.segment_id),
-        name: String(r.name),
-        effortIndex: Number(r.effort_index),
-        startIndex: num(r.start_index),
-        endIndex: num(r.end_index),
-        distanceM: num(r.distance_m),
-        avgGrade: num(r.avg_grade),
-        elapsedTimeS: num(r.elapsed_time_s),
-        movingTimeS: num(r.moving_time_s),
-        avgHr: num(r.avg_hr),
-        avgWatts: num(r.avg_watts),
-        prRank: num(r.pr_rank),
-        komRank: num(r.kom_rank),
-        startDateLocal: str(r.start_date_local),
-      }),
-    );
+    ).map(effortFromRow);
     const laps = (this.db.prepare("SELECT * FROM laps WHERE activity_id = ? ORDER BY lap_index").all(id) as Row[]).map(
       (r): CachedLap => ({
         lapIndex: Number(r.lap_index),
@@ -639,6 +649,47 @@ export class Repo {
   streamsProgress(): { fetched: number; total: number } {
     const row = this.db
       .prepare("SELECT COUNT(*) AS total, COUNT(streams_fetched_at) AS fetched FROM activities")
+      .get() as Row;
+    return { fetched: Number(row.fetched), total: Number(row.total) };
+  }
+
+  /**
+   * Every cached effort on a segment, across rides, newest first by the
+   * effort's local start, then by ride and position in the ride, with each
+   * effort's ride name, sport type and trainer flag.
+   */
+  segmentEfforts(segmentId: number): SegmentEffortRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT e.id, e.segment_id, e.name, e.effort_index, e.start_index, e.end_index, e.distance_m, e.avg_grade,
+                e.elapsed_time_s, e.moving_time_s, e.avg_hr, e.avg_watts, e.pr_rank, e.kom_rank, e.start_date_local,
+                e.activity_id, a.name AS ride_name, a.sport_type, a.trainer
+         FROM segment_efforts e JOIN activities a ON a.id = e.activity_id
+         WHERE e.segment_id = ?
+         ORDER BY e.start_date_local DESC, e.activity_id DESC, e.effort_index DESC`,
+      )
+      .all(segmentId) as Row[];
+    return rows.map((r) => ({
+      ...effortFromRow(r),
+      activityId: Number(r.activity_id),
+      rideName: String(r.ride_name),
+      sportType: String(r.sport_type),
+      trainer: Number(r.trainer) === 1,
+    }));
+  }
+
+  /** Ids, newest first, of up to `n` rides whose detail has never been fetched. */
+  ridesLackingDetail(n: number): number[] {
+    const rows = this.db
+      .prepare("SELECT id FROM activities WHERE detail_fetched_at IS NULL ORDER BY start_date_utc DESC, id DESC LIMIT ?")
+      .all(n) as Row[];
+    return rows.map((r) => Number(r.id));
+  }
+
+  /** How many cached rides have their detail cached, of how many. */
+  detailProgress(): { fetched: number; total: number } {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS total, COUNT(detail_fetched_at) AS fetched FROM activities")
       .get() as Row;
     return { fetched: Number(row.fetched), total: Number(row.total) };
   }
