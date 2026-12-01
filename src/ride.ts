@@ -15,8 +15,18 @@ export const OUTDOOR_TYPES: readonly { id: OutdoorType; label: string; sportType
   { id: "velomobile", label: "velomobile", sportType: "Velomobile" },
 ];
 
+export type RideCategory = "indoor" | OutdoorType;
+
+/** Every ride type, in the filter's order. A type's index here is its sort key. */
+export const RIDE_CATEGORIES: readonly RideCategory[] = ["indoor", ...OUTDOOR_TYPES.map((t) => t.id)];
+
+/** What the user sees for a ride type, e.g. "e-bike". */
+export function categoryLabel(c: RideCategory): string {
+  return c === "indoor" ? "indoor" : OUTDOOR_TYPES.find((t) => t.id === c)!.label;
+}
+
 /** A ride's type: indoor (whatever its sport type), else its outdoor type, or undefined for an unknown sport type. */
-export function rideCategory(r: { sportType: string; trainer: boolean }): "indoor" | OutdoorType | undefined {
+export function rideCategory(r: { sportType: string; trainer: boolean }): RideCategory | undefined {
   if (isIndoor(r)) return "indoor";
   return OUTDOOR_TYPES.find((t) => t.sportType === r.sportType)?.id;
 }

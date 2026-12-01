@@ -32,8 +32,8 @@ The feed SHALL render from the local store alone, without waiting for the networ
 ### Requirement: Feed columns
 Each row SHALL show the following columns:
 - date (local start date)
+- type: the ride's type label, as defined by the type filter (see "Filter panel"): `indoor` when the sport type is `VirtualRide` or the trainer flag is set, otherwise `road`, `gravel`, `mtb`, `e-bike`, `e-mtb` or `velomobile` for its sport type
 - name
-- an indoor/outdoor icon: 🏠 when the sport type is `VirtualRide` or the trainer flag is set, otherwise 🚴
 - distance
 - moving time
 - elevation gain
@@ -43,7 +43,7 @@ Each row SHALL show the following columns:
 - PR count
 - relative effort
 
-Average power SHALL be shown only for indoor rides; outdoor rides leave that cell blank. Any other value that is missing SHALL render as a muted `—`, never as `0`, `NaN` or `undefined`. A PR count of zero SHALL render blank.
+Average power SHALL be shown only for indoor rides; outdoor rides leave that cell blank. A ride whose sport type has no type label SHALL show a muted `—` in the type column. Any other value that is missing SHALL render as a muted `—`, never as `0`, `NaN` or `undefined`. A PR count of zero SHALL render blank.
 
 #### Scenario: Outdoor ride without power
 - **WHEN** an outdoor ride has average HR 142 and an estimated average power from Strava
@@ -51,11 +51,23 @@ Average power SHALL be shown only for indoor rides; outdoor rides leave that cel
 
 #### Scenario: Indoor ride with power
 - **WHEN** a `VirtualRide` has average power 212 W
-- **THEN** the row shows the 🏠 icon and 212 W
+- **THEN** the row shows type `indoor` and 212 W
 
 #### Scenario: Ride without heart rate
 - **WHEN** a ride has no average heart rate
 - **THEN** the HR cell shows a muted `—`
+
+#### Scenario: Trainer ride shows indoor
+- **WHEN** a ride of sport type `Ride` has the trainer flag set
+- **THEN** its type cell shows `indoor`, not `road`
+
+#### Scenario: Outdoor ride type
+- **WHEN** an outdoor ride has sport type `MountainBikeRide`
+- **THEN** its type cell shows `mtb`
+
+#### Scenario: Unknown sport type
+- **WHEN** a cached ride has a sport type with no type label
+- **THEN** its type cell shows a muted `—`
 
 ### Requirement: Units and formatting
 Distance, elevation and speed SHALL follow the `units` setting: kilometres, metres and km/h for `metric`, and miles, feet and mph for `imperial`. Distance SHALL show one decimal place. Moving time SHALL be `H:MM:SS`, or `M:SS` under an hour. Dates SHALL show weekday, day and month (for example `Mon 24 Nov`) for the current year, and day, month and year (for example `24 Nov 2025`) for earlier years.
@@ -69,15 +81,19 @@ Distance, elevation and speed SHALL follow the `units` setting: kilometres, metr
 - **THEN** the moving time shows `30:05`
 
 ### Requirement: Responsive column layout
-The table SHALL fit the terminal width without wrapping. When the full set of columns does not fit, it SHALL drop columns in this order until the rest fit: relative effort, PR count, average power, elevation, average speed, average HR, moving time. Date, icon, name and distance SHALL always be shown. The name SHALL take the remaining width and be truncated with `…`. The table SHALL re-lay itself out when the terminal is resized.
+The table SHALL fit the terminal width without wrapping. When the full set of columns does not fit, it SHALL drop columns in this order until the rest fit: type, relative effort, PR count, average power, elevation, average speed, average HR, moving time. Date, name and distance SHALL always be shown. The name SHALL take the remaining width and be truncated with `…`. The table SHALL re-lay itself out when the terminal is resized.
 
 #### Scenario: Narrow terminal
 - **WHEN** the terminal is 60 columns wide
-- **THEN** no row wraps, date, icon, name and distance are visible, and long names end in `…`
+- **THEN** no row wraps, date, name and distance are visible, and long names end in `…`
 
 #### Scenario: Resize
 - **WHEN** the terminal is widened from 80 to 160 columns
 - **THEN** previously hidden columns appear without restarting
+
+#### Scenario: Type dropped first
+- **WHEN** the terminal is just too narrow for every column
+- **THEN** the type column is hidden and relative effort is still shown
 
 ### Requirement: Keyboard navigation
 The feed SHALL support these keys:
@@ -133,20 +149,21 @@ The selected row SHALL be highlighted across the full width of the table (every 
 - **THEN** `s` is added to the search text and the sort does not change
 
 ### Requirement: Column sorting
-The feed SHALL let the user sort the table by any titled column: date, name, distance, moving time, elevation gain, average speed, average heart rate, average power, PR count and relative effort.
+The feed SHALL let the user sort the table by any titled column: date, type, name, distance, moving time, elevation gain, average speed, average heart rate, average power, PR count and relative effort.
 
-**Header cursor.** The table header SHALL always mark one column title as the cursor column, with an underline, so the user can see which column `s` will act on. `←` and `→` SHALL move the cursor to the previous or next visible titled column, stopping at the first and last without wrapping around. The untitled indoor/outdoor icon column SHALL be skipped. When the feed is first shown in a session, the cursor SHALL be on the date column. Moving the cursor SHALL NOT change the order of the rows.
+**Header cursor.** The table header SHALL always mark one column title as the cursor column, with an underline, so the user can see which column `s` will act on. `←` and `→` SHALL move the cursor to the previous or next visible titled column, stopping at the first and last without wrapping around. When the feed is first shown in a session, the cursor SHALL be on the date column. Moving the cursor SHALL NOT change the order of the rows.
 
-**Sorting.** Pressing `s` SHALL sort the feed by the cursor's column. When that column is not the current sort column, the first direction SHALL be descending (newest, largest or most first) for every column except the name, which SHALL sort A→Z. Pressing `s` on the current sort column SHALL reverse the direction. The default sort SHALL be date, descending.
+**Sorting.** Pressing `s` SHALL sort the feed by the cursor's column. When that column is not the current sort column, the first direction SHALL be descending (newest, largest or most first) for every column except the name, which SHALL sort A→Z, and the type, which SHALL sort ascending. Pressing `s` on the current sort column SHALL reverse the direction. The default sort SHALL be date, descending.
 
 **Ordering rules.**
 - Name ordering SHALL ignore case.
+- Type ordering SHALL follow the type filter's order, not the alphabet: ascending is indoor, road, gravel, mtb, e-bike, e-mtb, velomobile. A ride with no type label SHALL be treated as missing.
 - A missing value (one shown as a muted `—`) SHALL sort after every present value, in both directions.
 - Average power on outdoor rides, shown blank, SHALL be treated as missing.
 - A PR count of zero, shown blank, SHALL sort as the value 0, not as missing.
 - Rides with equal values SHALL be ordered by start time, newest first, in both directions.
 
-**Indicator.** The sorted column's title SHALL show `▼` when descending, or `▲` when ascending (for the name, `▲` means A→Z). Every titled column SHALL have room for its title and the arrow without truncation. When the sort is not the default, and the sorted column has been dropped because the terminal is too narrow, the line above the table SHALL show the sort, for example `sort: RE ▼`, together with any search and filter summary.
+**Indicator.** The sorted column's title SHALL show `▼` when descending, or `▲` when ascending (for the name, `▲` means A→Z; for the type, `▲` means indoor first). Every titled column SHALL have room for its title and the arrow without truncation. When the sort is not the default, and the sorted column has been dropped because the terminal is too narrow, the line above the table SHALL show the sort, for example `sort: RE ▼`, together with any search and filter summary.
 
 **Selection.** After the sort changes, the ride that was selected SHALL stay selected, and the list SHALL scroll so it is visible.
 
@@ -168,9 +185,21 @@ The feed SHALL let the user sort the table by any titled column: date, name, dis
 - **WHEN** the feed is sorted by HR and the user presses `←` twice
 - **THEN** the cursor moves two columns left and the rows stay in HR order
 
-#### Scenario: Cursor skips the icon column
+#### Scenario: Cursor moves left from Name
 - **WHEN** the cursor is on Name and the user presses `←`
-- **THEN** the cursor moves to Date
+- **THEN** the cursor moves to Type, and pressing `←` again moves it to Date
+
+#### Scenario: Sort by type
+- **WHEN** the cache has road, mtb, gravel and virtual rides, and the user moves the cursor to Type and presses `s`
+- **THEN** the virtual rides are listed first, then road, then gravel, then mtb, each group newest first, and the Type title shows `▲`
+
+#### Scenario: Reverse type order
+- **WHEN** the feed is sorted by Type ascending and the user presses `s` with the cursor on Type
+- **THEN** the mtb rides are listed first and the virtual rides last, and the Type title shows `▼`
+
+#### Scenario: Unknown type sorts last
+- **WHEN** a ride has a sport type with no type label and the feed is sorted by Type, first ascending and then descending
+- **THEN** in both directions that ride is at the bottom of the list
 
 #### Scenario: Cursor stops at the edge
 - **WHEN** the cursor is on Date and the user presses `←`
@@ -243,7 +272,7 @@ The type filter SHALL offer these choices, in this order:
 | Choice | Matches |
 |---|---|
 | all | every ride |
-| indoor | rides shown with the 🏠 icon: sport type `VirtualRide`, or the trainer flag set |
+| indoor | sport type `VirtualRide`, or the trainer flag set |
 | outdoor | every ride that is not indoor |
 | road | outdoor rides of sport type `Ride` |
 | gravel | outdoor rides of sport type `GravelRide` |
@@ -258,7 +287,7 @@ Applying the panel SHALL filter the feed, and the active filters SHALL be summar
 
 #### Scenario: Indoor only
 - **WHEN** the user sets type to indoor and applies
-- **THEN** only rides with the 🏠 icon are listed, and the summary shows "indoor"
+- **THEN** only rides whose type column shows `indoor` are listed, and the summary shows "indoor"
 
 #### Scenario: Mountain bike only
 - **WHEN** the cache has road, mtb and virtual rides, and the user sets type to mtb and applies

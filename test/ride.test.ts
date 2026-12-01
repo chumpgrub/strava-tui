@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { OUTDOOR_TYPES, rideCategory } from "../src/ride.js";
+import { categoryLabel, OUTDOOR_TYPES, RIDE_CATEGORIES, rideCategory } from "../src/ride.js";
 
 describe("rideCategory", () => {
   test("VirtualRide is indoor", () => {
@@ -24,5 +24,15 @@ describe("rideCategory", () => {
 
   test("an unknown sport type gives undefined", () => {
     expect(rideCategory({ sportType: "HandCycle", trainer: false })).toBeUndefined();
+  });
+});
+
+describe("ride categories", () => {
+  test("RIDE_CATEGORIES is indoor then the outdoor types, in filter order", () => {
+    expect(RIDE_CATEGORIES).toEqual(["indoor", "road", "gravel", "mtb", "ebike", "emtb", "velomobile"]);
+  });
+
+  test("categoryLabel gives what the user sees", () => {
+    expect(RIDE_CATEGORIES.map(categoryLabel)).toEqual(["indoor", "road", "gravel", "mtb", "e-bike", "e-mtb", "velomobile"]);
   });
 });

@@ -10,7 +10,7 @@ import { writeGpx } from "../../export/write.js";
 import { resolveOffset } from "../../feed/state.js";
 import { rideDate } from "../../format.js";
 import { useRideDetail } from "../../hooks/useRideDetail.js";
-import { isIndoor } from "../../ride.js";
+import { categoryLabel, isIndoor, rideCategory } from "../../ride.js";
 import type { DetailService } from "../../sync/detail.js";
 import { GUTTER } from "../../render/chart.js";
 import { type ColourMetric, type PanDirection, type Viewport, centreOn, clamp, contains, fitted, pan, pointAt, zoomIn, zoomOut } from "../../render/map.js";
@@ -415,10 +415,10 @@ export function RideDetail(props: {
   return (
     <Box flexDirection="column">
       <Text bold wrap="truncate-end">
-        {isIndoor(ride) ? "🏠" : "🚴"} {ride.name}
+        {ride.name}
       </Text>
       <Text wrap="truncate-end">
-        {rideDate(ride.startDateLocal, props.now)} {time} · {ride.sportType} · {bike}
+        {rideDate(ride.startDateLocal, props.now)} {time} · {sportLabel(ride)} · {bike}
         {device ? <Text dimColor> · {device}</Text> : null}
       </Text>
       <TabBar active={tab} />
@@ -432,4 +432,10 @@ export function RideDetail(props: {
       </Box>
     </Box>
   );
+}
+
+/** The ride's type label with its Strava sport type, e.g. "mtb (MountainBikeRide)", or the sport type alone. */
+function sportLabel(r: { sportType: string; trainer: boolean }): string {
+  const c = rideCategory(r);
+  return c ? `${categoryLabel(c)} (${r.sportType})` : r.sportType;
 }

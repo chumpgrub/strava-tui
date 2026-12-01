@@ -61,7 +61,7 @@ describe("ride detail: navigation", () => {
     const ui = render(<App services={s} />);
     await openRide(ui);
     expect(frame(ui)).toContain("Hilly Loop");
-    expect(frame(ui)).toContain("Fri 20 Nov 07:00 · Ride · Tarmac");
+    expect(frame(ui)).toContain("Fri 20 Nov 07:00 · road (Ride) · Tarmac");
     expect(frame(ui)).not.toContain("Garmin");
     expect(frame(ui)).toContain("25.20 km");
     await press(ui, "4");
@@ -220,7 +220,9 @@ describe("ride detail: tabs", () => {
     const ui = render(<App services={s} />);
     await openRide(ui, 1);
     const f = frame(ui);
-    expect(f).toContain("🏠 Zwift Climb");
+    expect(f).toContain("Zwift Climb");
+    expect(f).toContain("indoor (VirtualRide)");
+    expect(f).not.toMatch(/🏠|🚴/);
     expect(f).toMatch(/NP\s+200 W/);
     expect(f).toMatch(/IF\s+0\.80/);
     expect(f).toMatch(/TSS \(est\.\)\s+64/);

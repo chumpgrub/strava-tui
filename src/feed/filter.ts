@@ -1,7 +1,7 @@
 import type { Units } from "../config.js";
 import type { FeedRide } from "../db/repo.js";
 import { dayNumber, distanceInUnit, distanceUnit, localToday, parseLocalDate } from "../format.js";
-import { isIndoor, OUTDOOR_TYPES, type OutdoorType, rideCategory } from "../ride.js";
+import { categoryLabel, isIndoor, type OutdoorType, rideCategory } from "../ride.js";
 import { fuzzyMatch } from "./fuzzy.js";
 
 export type DatePreset = "all" | "30d" | "90d" | "year" | "custom";
@@ -25,7 +25,7 @@ export { isIndoor };
 
 /** Label for a type filter value, e.g. "e-bike". */
 export function typeLabel(t: TypeFilter): string {
-  return OUTDOOR_TYPES.find((o) => o.id === t)?.label ?? t;
+  return t === "all" || t === "outdoor" ? t : categoryLabel(t);
 }
 
 function matchesType(r: FeedRide, t: TypeFilter): boolean {

@@ -37,6 +37,13 @@ function seeded(n: number, fetch: typeof globalThis.fetch, config?: string) {
 /** The text of the selected row (marked with ›). */
 const selected = (frame = "") => frame.split("\n").find((l) => l.includes("›"));
 
+/** Widen the terminal so full ride names fit next to every column (the default 100 leaves the name 10 cells). */
+async function widen(ui: ReturnType<typeof render>, columns = 120) {
+  Object.defineProperty(ui.stdout, "columns", { value: columns, configurable: true });
+  ui.stdout.emit("resize");
+  await tick();
+}
+
 async function press(ui: ReturnType<typeof render>, ...keys: string[]) {
   for (const k of keys) {
     ui.stdin.write(k);
@@ -85,6 +92,7 @@ describe("feed screen", () => {
     const g = gated();
     const s = seeded(100, g.fetch);
     const ui = render(<App services={s} />);
+    await widen(ui);
     await press(ui, "k");
     expect(selected(ui.lastFrame())).toContain("Activity 1 ");
     // 24 rows - 5 shell - sparkline - header = 17 visible
@@ -134,6 +142,7 @@ describe("feed screen", () => {
       activity({ id: 3, name: "Zwift recovery", sport_type: "VirtualRide", start_date: "2026-11-25T08:00:00Z", start_date_local: "2026-11-25T08:00:00Z" }),
     ]);
     const ui = render(<App services={s} />);
+    await widen(ui);
     await press(ui, "f");
     expect(ui.lastFrame()).toContain("Filters");
     await press(ui, KEY.down, "\u001B[C", KEY.enter); // type → indoor
@@ -155,6 +164,7 @@ describe("feed screen", () => {
       activity({ id: 4, name: "Forest singletrack", sport_type: "MountainBikeRide", start_date: "2026-11-24T08:00:00Z", start_date_local: "2026-11-24T08:00:00Z" }),
     ]);
     const ui = render(<App services={s} />);
+    await widen(ui);
     // all → indoor → outdoor → road → mtb
     await press(ui, "f", KEY.down, ...Array(4).fill("\u001B[C"), KEY.enter);
     const f = ui.lastFrame()!;
@@ -288,7 +298,7 @@ describe("feed: sorting", () => {
     const ui = render(<App services={withRides(rides(4, (i) => ({ total_elevation_gain: elev[i] })))} />);
     await tick(50);
     expect(header(ui.lastFrame())).toContain("Date ▼");
-    await press(ui, RIGHT, RIGHT, RIGHT, RIGHT, "s");
+    await press(ui, ...Array(5).fill(RIGHT), "s");
     expect(header(ui.lastFrame())).toContain("▼Elev");
     expect(header(ui.lastFrame())).not.toContain("Date ▼");
     expect(order(ui.lastFrame())).toEqual(["Activity 2", "Activity 4", "Activity 1", "Activity 3"]);
@@ -298,17 +308,36 @@ describe("feed: sorting", () => {
     ui.unmount();
   });
 
-  test("the cursor skips the icon column, stops at the edge, and moving it alone doesn't re-sort", async () => {
+  test("← from Name lands on Type, then Date, and stops there; moving the cursor alone doesn't re-sort", async () => {
     const ui = render(<App services={withRides(rides(3, (i) => ({ total_elevation_gain: [1, 3, 2][i] })))} />);
     await tick(50);
     const before = order(ui.lastFrame());
-    await press(ui, RIGHT, RIGHT, RIGHT, RIGHT);
+    await press(ui, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT);
     expect(order(ui.lastFrame())).toEqual(before);
     expect(header(ui.lastFrame())).toContain("Date ▼");
-    // Name → Date (not the icon), then Date stays put: s acts on Date and reverses it
-    await press(ui, LEFT, LEFT, LEFT, LEFT, LEFT, "s");
+    // Elev → Time → Dist → Name → Type: s acts on Type
+    await press(ui, LEFT, LEFT, LEFT, LEFT, "s");
+    expect(header(ui.lastFrame())).toContain("Type ▲");
+    // Type → Date, then Date stays put: s acts on Date, then reverses it
+    await press(ui, LEFT, LEFT, "s");
+    expect(header(ui.lastFrame())).toContain("Date ▼");
+    expect(order(ui.lastFrame())).toEqual(before);
+    await press(ui, "s");
     expect(header(ui.lastFrame())).toContain("Date ▲");
     expect(order(ui.lastFrame())).toEqual([...before].reverse());
+    ui.unmount();
+  });
+
+  test("s on Type sorts in the filter's order, indoor first, and again reverses it", async () => {
+    const sport = ["Ride", "MountainBikeRide", "GravelRide", "VirtualRide", "Ride", "MountainBikeRide"];
+    const ui = render(<App services={withRides(rides(6, (i) => ({ sport_type: sport[i] })))} />);
+    await tick(50);
+    await press(ui, RIGHT, "s");
+    expect(header(ui.lastFrame())).toContain("Type ▲");
+    expect(order(ui.lastFrame())).toEqual(["Activity 4", "Activity 1", "Activity 5", "Activity 3", "Activity 2", "Activity 6"]);
+    await press(ui, "s");
+    expect(header(ui.lastFrame())).toContain("Type ▼");
+    expect(order(ui.lastFrame())).toEqual(["Activity 2", "Activity 6", "Activity 3", "Activity 1", "Activity 5", "Activity 4"]);
     ui.unmount();
   });
 
@@ -318,7 +347,7 @@ describe("feed: sorting", () => {
     await tick(50);
     await press(ui, "j", "j");
     expect(selected(ui.lastFrame())).toContain("Activity 3");
-    await press(ui, RIGHT, RIGHT, "s");
+    await press(ui, RIGHT, RIGHT, RIGHT, "s");
     expect(selected(ui.lastFrame())).toContain("Activity 3");
     expect(order(ui.lastFrame())[0]).toBe("Activity 3");
     ui.unmount();
@@ -330,7 +359,7 @@ describe("feed: sorting", () => {
     const ui = render(<App services={withRides(rides(400, (i) => ({ distance: dist(i) })))} />);
     await tick(50);
     expect(selected(ui.lastFrame())).toContain("Activity 1 ");
-    await press(ui, RIGHT, RIGHT, "s");
+    await press(ui, RIGHT, RIGHT, RIGHT, "s");
     expect(selected(ui.lastFrame())).toContain("Activity 1 ");
     expect(order(ui.lastFrame())).not.toContain("Activity 301");
     ui.unmount();
@@ -352,14 +381,14 @@ describe("feed: sorting", () => {
     const hr = [130, 170, 150, 160, 140];
     const ui = render(<App services={withRides(rides(5, (i) => ({ average_heartrate: hr[i] })))} />);
     await tick(50);
-    await press(ui, ...Array(6).fill(RIGHT), "s");
+    await press(ui, ...Array(7).fill(RIGHT), "s");
     expect(header(ui.lastFrame())).toContain("▼HR");
     await press(ui, "/", "y", " ", "4", KEY.enter);
     expect(order(ui.lastFrame())).toEqual(["Activity 4"]);
     await press(ui, KEY.esc);
     expect(order(ui.lastFrame())).toEqual(["Activity 2", "Activity 4", "Activity 3", "Activity 5", "Activity 1"]);
     expect(header(ui.lastFrame())).toContain("▼HR");
-    await press(ui, ...Array(6).fill(LEFT), "s");
+    await press(ui, ...Array(7).fill(LEFT), "s");
     expect(header(ui.lastFrame())).toContain("Date ▼");
     expect(order(ui.lastFrame())).toEqual(["Activity 1", "Activity 2", "Activity 3", "Activity 4", "Activity 5"]);
     ui.unmount();
@@ -369,7 +398,7 @@ describe("feed: sorting", () => {
     const re = [10, 90, 50];
     const ui = render(<App services={withRides(rides(3, (i) => ({ suffer_score: re[i] })))} />);
     await tick(50);
-    await press(ui, ...Array(9).fill(RIGHT), "s");
+    await press(ui, ...Array(10).fill(RIGHT), "s");
     expect(header(ui.lastFrame())).toContain("▼RE");
     const sorted = order(ui.lastFrame());
     expect(sorted).toEqual(["Activity 2", "Activity 3", "Activity 1"]);
@@ -398,8 +427,9 @@ describe("feed: sorting", () => {
       activity({ id: 999, name: "Activity 999", distance: 80_000, start_date: "2026-11-28T09:00:00Z", start_date_local: "2026-11-28T09:00:00Z" }),
     ];
     const ui = render(<App services={s} />);
+    await widen(ui);
     await tick(50);
-    await press(ui, RIGHT, RIGHT, "s"); // Activity 3, 2, 1, 4; Activity 1 (selected) stays selected
+    await press(ui, RIGHT, RIGHT, RIGHT, "s"); // Activity 3, 2, 1, 4; Activity 1 (selected) stays selected
     expect(selected(ui.lastFrame())).toContain("Activity 1 ");
     g.release();
     await vi.waitFor(() => expect(ui.lastFrame()).toContain("Activity 999"));
@@ -414,7 +444,7 @@ describe("feed: sorting", () => {
     const s = withRides(rides(3, (i) => ({ average_heartrate: hr[i] })), g.fetch);
     const ui = render(<App services={s} />);
     await tick(50);
-    await press(ui, ...Array(6).fill(RIGHT), "s", "s");
+    await press(ui, ...Array(7).fill(RIGHT), "s", "s");
     expect(header(ui.lastFrame())).toContain("▲HR");
     const before = ui.lastFrame();
     await press(ui, KEY.enter);

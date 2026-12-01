@@ -92,11 +92,12 @@ describe("Table header", () => {
 
   test("every title fits its column with the arrow", () => {
     for (const c of COLUMNS) {
-      if (c.id === "icon" || c.id === "name") continue;
+      if (c.id === "name") continue;
       for (const dir of ["asc", "desc"] as const) {
         expect(stringWidth(headerTitle(c, { column: c.id, dir })), c.id).toBeLessThanOrEqual(c.width);
       }
     }
+    expect(COLUMNS.map((c) => c.id)).toContain("type");
     // the name column is never narrower than this
     expect(stringWidth(headerTitle(COLUMNS.find((c) => c.id === "name")!, { column: "name", dir: "asc" }))).toBeLessThanOrEqual(MIN_NAME_WIDTH);
   });

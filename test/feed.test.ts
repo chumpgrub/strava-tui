@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { FeedRide } from "../src/db/repo.js";
-import { COLUMNS, layoutColumns, layoutWidth, rideCells } from "../src/feed/columns.js";
+import { COLUMNS, effectiveCursor, layoutColumns, layoutWidth, rideCells, sortableColumns } from "../src/feed/columns.js";
 import { typeOptions } from "../src/components/FilterPanel.js";
 import { applyFilters, DEFAULT_FILTERS, describeFilters, isIndoor, isValidDate, type Filters } from "../src/feed/filter.js";
 import { fuzzyMatch } from "../src/feed/fuzzy.js";
@@ -187,10 +187,11 @@ describe("weekly sparkline", () => {
 describe("column layout", () => {
   const width = layoutWidth;
 
-  test("narrow terminal keeps date, icon, name and distance without overflow", () => {
+  test("narrow terminal keeps date, name and distance without type, and doesn't overflow", () => {
     const l = layoutColumns(58);
     const ids = l.columns.map((c) => c.id);
-    expect(ids).toEqual(expect.arrayContaining(["date", "icon", "name", "distance"]));
+    expect(ids).toEqual(expect.arrayContaining(["date", "name", "distance"]));
+    expect(ids).not.toContain("type");
     expect(ids).not.toContain("effort");
     expect(width(l)).toBeLessThanOrEqual(58);
   });
@@ -201,7 +202,25 @@ describe("column layout", () => {
     expect(at80).not.toContain("effort");
     expect(width(layoutColumns(78))).toBeLessThanOrEqual(78);
     const tiny = layoutColumns(30).columns.map((c) => c.id);
-    expect(tiny).toEqual(["date", "icon", "name", "distance"]);
+    expect(tiny).toEqual(["date", "name", "distance"]);
+  });
+
+  test("type is dropped first: just short of every column keeps RE", () => {
+    const full = layoutWidth(layoutColumns(500));
+    const fits = full - (layoutColumns(500).nameWidth - 10); // every column, name at its minimum
+    expect(layoutColumns(fits).columns).toHaveLength(COLUMNS.length);
+    const ids = layoutColumns(fits - 1).columns.map((c) => c.id);
+    expect(ids).not.toContain("type");
+    expect(ids).toContain("effort");
+  });
+
+  test("type cells: indoor, the outdoor label, or a muted dash", () => {
+    const type = (over: Partial<FeedRide>) => rideCells(ride(over), "metric", NOW).type;
+    expect(type({ sportType: "VirtualRide" })).toEqual({ text: "indoor" });
+    expect(type({ sportType: "Ride", trainer: true })).toEqual({ text: "indoor" });
+    expect(type({ sportType: "MountainBikeRide" })).toEqual({ text: "mtb" });
+    expect(type({ sportType: "EBikeRide" })).toEqual({ text: "e-bike" });
+    expect(type({ sportType: "HandCycle" })).toEqual({ text: "—", muted: true });
   });
 
   test("cells: missing values muted, outdoor power blank, zero PRs blank", () => {
@@ -210,7 +229,7 @@ describe("column layout", () => {
     expect(outdoor.hr).toEqual({ text: "—", muted: true });
     expect(outdoor.pr).toEqual({ text: "" });
     const indoor = rideCells(ride({ sportType: "VirtualRide", avgWatts: 212 }), "metric", NOW);
-    expect(indoor.icon.text).toBe("🏠");
+    expect(indoor.type.text).toBe("indoor");
     expect(indoor.power.text).toBe("212 W");
   });
 });
@@ -277,6 +296,38 @@ describe("sorting", () => {
     expect(nextSort(DEFAULT_SORT, "name")).toEqual({ column: "name", dir: "asc" });
     expect(firstDirection("name")).toBe("asc");
     expect(firstDirection("pr")).toBe("desc");
+  });
+
+  test("type ascending follows the filter's order, each group newest first", () => {
+    const rides = [
+      at(1, { sportType: "MountainBikeRide" }),
+      at(2, { sportType: "Ride" }),
+      at(3, { sportType: "VirtualRide" }),
+      at(4, { sportType: "GravelRide" }),
+      at(5, { sportType: "Ride" }),
+      at(6, { sportType: "Ride", trainer: true }),
+    ];
+    expect(ids(sortRides(rides, { column: "type", dir: "asc" }))).toEqual([3, 6, 2, 5, 4, 1]);
+    expect(ids(sortRides(rides, { column: "type", dir: "desc" }))).toEqual([1, 4, 2, 5, 3, 6]);
+  });
+
+  test("nextSort onto type starts ascending, and again reverses it", () => {
+    const first = nextSort(DEFAULT_SORT, "type");
+    expect(first).toEqual({ column: "type", dir: "asc" });
+    expect(nextSort(first, "type")).toEqual({ column: "type", dir: "desc" });
+  });
+
+  test("an unknown sport type sorts last by type in both directions", () => {
+    const rides = [at(1, { sportType: "HandCycle" }), at(2, { sportType: "Ride" }), at(3, { sportType: "VirtualRide" })];
+    expect(ids(sortRides(rides, { column: "type", dir: "asc" }))).toEqual([3, 2, 1]);
+    expect(ids(sortRides(rides, { column: "type", dir: "desc" }))).toEqual([2, 3, 1]);
+  });
+
+  test("type is sortable between date and name, and a dropped type falls back to date", () => {
+    expect(sortableColumns(layoutColumns(160)).slice(0, 3)).toEqual(["date", "type", "name"]);
+    const narrow = layoutColumns(60);
+    expect(sortableColumns(narrow)).not.toContain("type");
+    expect(effectiveCursor("type", narrow)).toBe("date");
   });
 
   test("the input is not mutated", () => {

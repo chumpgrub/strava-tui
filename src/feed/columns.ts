@@ -1,12 +1,12 @@
 import type { Units } from "../config.js";
 import type { FeedRide } from "../db/repo.js";
 import { distance, duration, elevation, grouped, rideDate, speed } from "../format.js";
-import { isIndoor } from "../ride.js";
+import { categoryLabel, isIndoor, rideCategory } from "../ride.js";
 import type { SortColumn } from "./sort.js";
 
 export type ColumnId =
   | "date"
-  | "icon"
+  | "type"
   | "name"
   | "distance"
   | "time"
@@ -28,7 +28,7 @@ export interface ColumnSpec {
 /** Display order. */
 export const COLUMNS: readonly ColumnSpec[] = [
   { id: "date", title: "Date", width: 11, align: "left" },
-  { id: "icon", title: "", width: 2, align: "left" },
+  { id: "type", title: "Type", width: 10, align: "left" },
   { id: "name", title: "Name", width: 0, align: "left" },
   { id: "distance", title: "Dist", width: 9, align: "right" },
   { id: "time", title: "Time", width: 8, align: "right" },
@@ -41,7 +41,7 @@ export const COLUMNS: readonly ColumnSpec[] = [
 ];
 
 /** Dropped first to last when the terminal is too narrow. */
-export const DROP_ORDER: readonly ColumnId[] = ["effort", "pr", "power", "elevation", "speed", "hr", "time"];
+export const DROP_ORDER: readonly ColumnId[] = ["type", "effort", "pr", "power", "elevation", "speed", "hr", "time"];
 export const MIN_NAME_WIDTH = 10;
 export const GAP = 1;
 
@@ -73,7 +73,7 @@ export function layoutWidth(l: Layout): number {
 
 /** The layout's titled (sortable) columns, in display order. */
 export function sortableColumns(l: Layout): SortColumn[] {
-  return l.columns.flatMap((c) => (c.id === "icon" ? [] : [c.id]));
+  return l.columns.map((c) => c.id);
 }
 
 /** The cursor column, or the nearest visible titled column to its left when it has been dropped. */
@@ -82,7 +82,7 @@ export function effectiveCursor(cursor: SortColumn, l: Layout): SortColumn {
   const order = COLUMNS.map((c) => c.id);
   for (let i = order.indexOf(cursor); i >= 0; i--) {
     const id = order[i]!;
-    if (id !== "icon" && visible.has(id)) return id;
+    if (visible.has(id)) return id;
   }
   return "date"; // never dropped
 }
@@ -97,10 +97,11 @@ const BLANK: Cell = { text: "" };
 
 export function rideCells(r: FeedRide, units: Units, now: Date): Record<ColumnId, Cell> {
   const indoor = isIndoor(r);
+  const category = rideCategory(r);
   const opt = (v: number | null, f: (n: number) => string): Cell => (v === null ? MISSING : { text: f(v) });
   return {
     date: { text: rideDate(r.startDateLocal, now) },
-    icon: { text: indoor ? "🏠" : "🚴" },
+    type: category ? { text: categoryLabel(category) } : MISSING,
     name: { text: r.name },
     distance: { text: distance(r.distanceM, units) },
     time: { text: duration(r.movingTimeS) },

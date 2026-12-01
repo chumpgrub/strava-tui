@@ -1,9 +1,9 @@
 import type { FeedRide } from "../db/repo.js";
-import { isIndoor } from "../ride.js";
+import { isIndoor, RIDE_CATEGORIES, rideCategory } from "../ride.js";
 import type { ColumnId } from "./columns.js";
 
-/** Every column with a title: the indoor/outdoor icon can't be sorted on. */
-export type SortColumn = Exclude<ColumnId, "icon">;
+/** Every column can be sorted on. */
+export type SortColumn = ColumnId;
 export type SortDir = "asc" | "desc";
 
 export interface FeedSort {
@@ -16,8 +16,8 @@ export const DEFAULT_SORT: FeedSort = { column: "date", dir: "desc" };
 
 export const isDefaultSort = (s: FeedSort) => s.column === DEFAULT_SORT.column && s.dir === DEFAULT_SORT.dir;
 
-/** Biggest (or newest) first for everything except the name, which goes A→Z. */
-export const firstDirection = (column: SortColumn): SortDir => (column === "name" ? "asc" : "desc");
+/** Biggest (or newest) first, except the name (A→Z) and the type (the filter's order, indoor first). */
+export const firstDirection = (column: SortColumn): SortDir => (column === "name" || column === "type" ? "asc" : "desc");
 
 /** `s` on `column`: reverse the current sort, or start a new one in its first direction. */
 export function nextSort(current: FeedSort, column: SortColumn): FeedSort {
@@ -29,6 +29,11 @@ type Key = number | string | null;
 
 const KEYS: Record<SortColumn, (r: FeedRide) => Key> = {
   date: (r) => r.startDateUtc,
+  // The filter's order, not the alphabet; an unknown sport type sorts as missing.
+  type: (r) => {
+    const c = rideCategory(r);
+    return c === undefined ? null : RIDE_CATEGORIES.indexOf(c);
+  },
   name: (r) => r.name,
   distance: (r) => r.distanceM,
   time: (r) => r.movingTimeS,
