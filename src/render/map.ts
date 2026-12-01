@@ -207,6 +207,45 @@ export function contains(v: Viewport | null, route: Route, size: Size, pt: reado
   return dx >= 0 && dy >= 0 && dx < t.dotW && dy < t.dotH;
 }
 
+/** Metres per projected unit at the equator (Earth's circumference). */
+const EQUATOR_M = 40_075_017;
+
+/** The least route shown on each side of a framed segment. */
+export const MIN_PAD_M = 500;
+
+/** Latitude, in radians, of a projected y. */
+const latOf = (y: number): number => Math.atan(Math.sinh(Math.PI * (1 - 2 * y)));
+
+/**
+ * A view of points `from..to` with context around them: their bounding box
+ * padded on every side by its larger dimension, and at least `MIN_PAD_M`,
+ * fitted to `size`. Falls back to the fitted route when the padded box is
+ * larger than the route, or the range has no valid point.
+ */
+export function framing(route: Route, from: number, to: number, size: Size): Viewport {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (let i = Math.max(0, from); i <= Math.min(to, route.length - 1); i++) {
+    const p = pointAt(route, i);
+    if (!p) continue;
+    if (p[0] < minX) minX = p[0];
+    if (p[0] > maxX) maxX = p[0];
+    if (p[1] < minY) minY = p[1];
+    if (p[1] > maxY) maxY = p[1];
+  }
+  if (minX === Infinity) return fitted(route);
+  const cy = (minY + maxY) / 2;
+  const minPad = MIN_PAD_M / (EQUATOR_M * Math.cos(latOf(cy)));
+  const pad = Math.max(maxX - minX, maxY - minY, minPad);
+  const box: BBox = { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
+  const fitOf = (b: BBox) => transformFor({ ...route, bbox: b }, null, size).scale;
+  const zoom = fitOf(box) / fitOf(route.bbox);
+  if (!(zoom > 1) || !Number.isFinite(zoom)) return fitted(route);
+  return { zoom, centre: [(box.minX + box.maxX) / 2, cy] };
+}
+
 /** Re-centre on a point at the current zoom. */
 export const centreOn = (v: Viewport, pt: readonly [number, number], route: Route, size: Size): Viewport =>
   clamp({ ...v, centre: [pt[0], pt[1]] }, route, size);
@@ -293,14 +332,27 @@ export type MapResult =
  * `colour` is given and the route is matched to samples, then the start and
  * finish markers.
  */
-export function drawRoute(route: Route, opts: { columns: number; rows: number; viewport: Viewport | null; colour?: Colouring | null }): MapResult {
+export interface Highlight {
+  /** First and last sample of the highlighted range. */
+  from: number;
+  to: number;
+  color: string;
+  /** The rest of the route. */
+  dim: string;
+}
+
+export function drawRoute(
+  route: Route,
+  opts: { columns: number; rows: number; viewport: Viewport | null; colour?: Colouring | null; highlight?: Highlight | null },
+): MapResult {
   const columns = Math.floor(opts.columns);
   const rows = Math.floor(opts.rows);
   if (columns < 4 || rows < 2) return { fits: false };
   const size = { columns, rows };
   const t = transformFor(route, opts.viewport, size);
   const canvas = new BrailleCanvas(columns, rows);
-  const colour = route.matched ? (opts.colour ?? null) : null;
+  const hl = opts.highlight ?? null;
+  const colour = route.matched && !hl ? (opts.colour ?? null) : null;
   const pts = route.points;
 
   const dotOf = (i: number): [number, number] | null => {
@@ -317,25 +369,35 @@ export function drawRoute(route: Route, opts: { columns: number; rows: number; v
     return v === undefined || Number.isNaN(v) ? null : ROUTE_GRADIENT[colour.step(v)];
   };
 
-  let prev: [number, number] | null = null;
-  for (let i = 0; i < route.length; i++) {
-    const d = dotOf(i);
-    if (!d) {
-      prev = null;
-      continue;
+  /** Lines between consecutive valid points of `from..to`, coloured by `colourOf`. */
+  const drawRange = (from: number, to: number, colourOf: (i: number) => string | null | undefined) => {
+    let prev: [number, number] | null = null;
+    for (let i = from; i <= to; i++) {
+      const d = dotOf(i);
+      if (!d) {
+        prev = null;
+        continue;
+      }
+      if (!prev) canvas.set(d[0], d[1], colourOf(i));
+      else {
+        // Skip lines wholly off one side of the canvas (cheap at high zoom).
+        const off =
+          (prev[0] < 0 && d[0] < 0) ||
+          (prev[1] < 0 && d[1] < 0) ||
+          (prev[0] >= t.dotW && d[0] >= t.dotW) ||
+          (prev[1] >= t.dotH && d[1] >= t.dotH);
+        if (!off) canvas.line(prev[0], prev[1], d[0], d[1], colourOf(i));
+      }
+      prev = d;
     }
-    if (!prev) canvas.set(d[0], d[1], colourAt(i));
-    else {
-      // Skip lines wholly off one side of the canvas (cheap at high zoom).
-      const off =
-        (prev[0] < 0 && d[0] < 0) ||
-        (prev[1] < 0 && d[1] < 0) ||
-        (prev[0] >= t.dotW && d[0] >= t.dotW) ||
-        (prev[1] >= t.dotH && d[1] >= t.dotH);
-      if (!off) canvas.line(prev[0], prev[1], d[0], d[1], colourAt(i));
-    }
-    prev = d;
-  }
+  };
+
+  // The highlighted range, clamped to the route; drawn last so it wins shared cells.
+  const range = hl ? { from: Math.max(0, hl.from), to: Math.min(route.length - 1, hl.to) } : null;
+  if (hl && range) {
+    drawRange(0, route.length - 1, () => hl.dim);
+    drawRange(range.from, range.to, () => hl.color);
+  } else drawRange(0, route.length - 1, colourAt);
 
   const project = (i: number): CellPos | null => {
     if (!Number.isInteger(i) || i < 0 || i >= route.length) return null;
@@ -345,8 +407,20 @@ export function drawRoute(route: Route, opts: { columns: number; rows: number; v
   };
 
   const cells = canvas.cells();
-  const start = project(route.first);
-  const finish = project(route.last);
+  let first = route.first;
+  let last = route.last;
+  if (range) {
+    // The range's first and last valid points, moving inward past invalid ones.
+    first = -1;
+    last = -1;
+    for (let i = range.from; i <= range.to; i++) {
+      if (!pointAt(route, i)) continue;
+      if (first < 0) first = i;
+      last = i;
+    }
+  }
+  const start = first >= 0 ? project(first) : null;
+  const finish = last >= 0 ? project(last) : null;
   if (start && finish && start.row === finish.row && start.col === finish.col) {
     cells[start.row]![start.col] = { ch: MARKERS.loop };
   } else {

@@ -9,6 +9,7 @@ import {
   contains,
   drawRoute,
   fitted,
+  framing,
   mercator,
   metricColouring,
   pan,
@@ -335,5 +336,123 @@ describe("markers", () => {
     expect(all).not.toContain(MARKERS.start);
     expect(all).not.toContain(MARKERS.finish);
     expect(dots(out.cells).length).toBeGreaterThan(0);
+  });
+});
+
+// 20 km due east along 45° N, a sample every 10 m.
+const EAST_STEP = 10 / (111_320 * Math.cos((45 * Math.PI) / 180));
+const east = Array.from({ length: 2001 }, (_, i) => [45, 5 + i * EAST_STEP] as [number, number]);
+// 20 km due north from 45° N, a sample every 10 m.
+const north20 = Array.from({ length: 2001 }, (_, i) => [45 + (i * 10) / 111_320, 5] as [number, number]);
+
+describe("framing", () => {
+  const size = { columns: 32, rows: 20 };
+  const inView = (v: Viewport, r: Route, i: number) => contains(v, r, size, pointAt(r, i)!);
+
+  test("a segment in the middle of a long ride is in view with context; the ride's ends are not", () => {
+    const r = routeFor({ latlng: east })!;
+    // 1.5 km: samples 900..1050
+    const v = framing(r, 900, 1050, size);
+    expect(v.zoom).toBeGreaterThan(1);
+    for (const i of [900, 1000, 1050]) expect(inView(v, r, i)).toBe(true);
+    // padded by the segment's own length on each side
+    expect(inView(v, r, 760)).toBe(true);
+    expect(inView(v, r, 1190)).toBe(true);
+    expect(inView(v, r, 600)).toBe(false);
+    expect(inView(v, r, 0)).toBe(false);
+    expect(inView(v, r, 2000)).toBe(false);
+  });
+
+  test("a 300 m segment gets at least 500 m on each side", () => {
+    const r = routeFor({ latlng: east })!;
+    const v = framing(r, 1000, 1030, size);
+    expect(inView(v, r, 955)).toBe(true);
+    expect(inView(v, r, 1075)).toBe(true);
+  });
+
+  test("a north-south segment gets as much padding east and west as north and south", () => {
+    const r = routeFor({ latlng: north20 })!;
+    const v = framing(r, 900, 1050, size);
+    const a = pointAt(r, 900)!;
+    const b = pointAt(r, 1050)!;
+    const extent = Math.abs(a[1] - b[1]);
+    const mid: [number, number] = [a[0], (a[1] + b[1]) / 2];
+    expect(contains(v, r, size, [mid[0] + extent * 0.9, mid[1]])).toBe(true);
+    expect(contains(v, r, size, [mid[0] - extent * 0.9, mid[1]])).toBe(true);
+    expect(inView(v, r, 900 - 140)).toBe(true);
+  });
+
+  test("a padded box larger than the ride falls back to the fitted ride", () => {
+    const r = routeFor({ latlng: east.slice(0, 200) })!;
+    expect(framing(r, 50, 150, size)).toEqual(fitted(r));
+  });
+
+  test("a range with no valid point falls back to the fitted ride", () => {
+    const r = unitRoute([[0, 0], null, null, [1, 1]]);
+    expect(framing(r, 1, 2, size)).toEqual(fitted(r));
+  });
+});
+
+describe("highlight", () => {
+  const HL = { color: "#ff0000", dim: "#444444" };
+  const coloured = (cells: Cell[][], color: string) => cells.flat().filter((c) => c.color === color && c.ch.charCodeAt(0) >= 0x2800 && c.ch.charCodeAt(0) <= 0x28ff);
+
+  test("the range takes the highlight colour, the rest the dim colour", () => {
+    const route = unitRoute(path([[0, 0], [1, 0], [2, 0], [3, 0]], 40));
+    const out = drawn(drawRoute(route, { columns: 40, rows: 4, viewport: null, highlight: { from: 40, to: 80, ...HL } }));
+    expect(coloured(out.cells, HL.color).length).toBeGreaterThan(0);
+    expect(coloured(out.cells, HL.dim).length).toBeGreaterThan(0);
+    const mid = out.project(60)!;
+    expect(out.cells[mid.row]![mid.col]!.color).toBe(HL.color);
+    const before = out.project(10)!;
+    expect(out.cells[before.row]![before.col]!.color).toBe(HL.dim);
+  });
+
+  test("the segment wins a cell it shares with the route", () => {
+    // Out along the segment, then back the same way.
+    const route = unitRoute([...path([[0, 0], [1, 0]], 40), ...path([[1, 0], [0, 0]], 40)]);
+    const out = drawn(drawRoute(route, { columns: 40, rows: 4, viewport: null, highlight: { from: 10, to: 30, ...HL } }));
+    const c = out.project(20)!;
+    expect(out.cells[c.row]![c.col]!.color).toBe(HL.color);
+  });
+
+  test("markers at the segment's ends, not the ride's", () => {
+    const route = unitRoute(path([[0, 0], [3, 0]], 120));
+    const out = drawn(drawRoute(route, { columns: 60, rows: 4, viewport: null, highlight: { from: 40, to: 80, ...HL } }));
+    const s = out.project(40)!;
+    const f = out.project(80)!;
+    expect(out.cells[s.row]![s.col]!.ch).toBe(MARKERS.start);
+    expect(out.cells[f.row]![f.col]!.ch).toBe(MARKERS.finish);
+    const all = text(out.cells).join("");
+    expect(all.split(MARKERS.start)).toHaveLength(2);
+    expect(all.split(MARKERS.finish)).toHaveLength(2);
+    const r0 = out.project(0)!;
+    expect(out.cells[r0.row]![r0.col]!.ch).not.toBe(MARKERS.start);
+  });
+
+  test("a loop segment gets one ◆", () => {
+    const route = unitRoute([...path([[-2, 0], [0, 0]], 20), ...path([[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]], 20).slice(1), ...path([[0, 0], [2, 0.5]], 20).slice(1)]);
+    const out = drawn(drawRoute(route, { columns: 60, rows: 10, viewport: null, highlight: { from: 20, to: 100, ...HL } }));
+    const all = text(out.cells).join("");
+    expect(all.split(MARKERS.loop)).toHaveLength(2);
+    expect(all).not.toContain(MARKERS.start);
+    expect(all).not.toContain(MARKERS.finish);
+  });
+
+  test("an invalid first sample moves the start marker to the next valid one", () => {
+    const pts: ([number, number] | null)[] = path([[0, 0], [3, 0]], 120);
+    pts[40] = null;
+    const route = unitRoute(pts);
+    const out = drawn(drawRoute(route, { columns: 60, rows: 4, viewport: null, highlight: { from: 40, to: 80, ...HL } }));
+    const s = out.project(41)!;
+    expect(out.cells[s.row]![s.col]!.ch).toBe(MARKERS.start);
+  });
+
+  test("metric colouring is ignored with a highlight", () => {
+    const route = routeFor({ latlng: london })!;
+    const colour = metricColouring(Array.from({ length: 10 }, (_, i) => 100 + i * 10), "heartrate");
+    const out = drawn(drawRoute(route, { columns: 40, rows: 10, viewport: null, colour, highlight: { from: 3, to: 6, ...HL } }));
+    const colours = new Set(out.cells.flat().filter((c) => c.ch.charCodeAt(0) >= 0x2801 && c.ch.charCodeAt(0) <= 0x28ff).map((c) => c.color));
+    for (const g of ROUTE_GRADIENT) expect(colours.has(g)).toBe(false);
   });
 });

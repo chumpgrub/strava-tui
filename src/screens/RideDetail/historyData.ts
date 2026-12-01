@@ -3,18 +3,30 @@
  * Pure: no React or Ink.
  */
 import type { SegmentEffortRow } from "../../db/repo.js";
+import { resolveOffset } from "../../feed/state.js";
 import { dayNumber, parseLocalDate } from "../../format.js";
 
-export interface HistoryChart {
-  /** Day number plus the fraction of the day, in date order. */
-  x: number[];
-  /** Elapsed seconds, one per x. */
-  y: number[];
-  /** Effort ID per point, to place the selection marker. */
-  ids: string[];
-  /** The first to last effort, padded by a day on each side. */
-  range: [number, number];
+export interface HistoryBar {
+  id: string;
+  elapsedS: number;
+  startDateLocal: string;
 }
+
+export interface HistoryChart {
+  /** Timed, dated efforts, oldest first. */
+  bars: HistoryBar[];
+  /** The fastest effort (the table's `★`). */
+  fastestId: string;
+  /** The fast end of the scale. */
+  fastestS: number;
+  /** The slow end of the scale: the slowest time or 1.5 × the fastest, whichever is less. */
+  slowS: number;
+  /** Whether any effort is slower than `slowS`. */
+  capped: boolean;
+}
+
+/** How far the slow end of the scale can be from the fastest time. */
+export const CAP_FACTOR = 1.5;
 
 export interface SegmentHistory {
   header: { name: string; distanceM: number | null; avgGrade: number | null } | null;
@@ -52,20 +64,58 @@ export function buildSegmentHistory(efforts: readonly SegmentEffortRow[], curren
     if (fastest === null || e.elapsedTimeS <= fastest.elapsedTimeS!) fastest = e;
   }
 
-  const points = rows
+  const bars = rows
     .filter((e) => e.elapsedTimeS !== null && e.startDateLocal !== null)
-    .map((e) => ({ x: effortX(e.startDateLocal!), y: e.elapsedTimeS!, id: e.id }))
+    .map((e) => ({ id: e.id, elapsedS: e.elapsedTimeS!, startDateLocal: e.startDateLocal!, x: effortX(e.startDateLocal!) }))
     .reverse()
-    .sort((a, b) => a.x - b.x);
-  const chart: HistoryChart | null =
-    points.length < 2
-      ? null
-      : {
-          x: points.map((p) => p.x),
-          y: points.map((p) => p.y),
-          ids: points.map((p) => p.id),
-          range: [points[0]!.x - 1, points[points.length - 1]!.x + 1],
-        };
+    .sort((a, b) => a.x - b.x)
+    .map(({ x: _x, ...b }) => b);
+  let chart: HistoryChart | null = null;
+  if (bars.length >= 2 && fastest) {
+    const fastestS = fastest.elapsedTimeS!;
+    const slowest = Math.max(...bars.map((b) => b.elapsedS));
+    const slowS = Math.min(slowest, CAP_FACTOR * fastestS);
+    chart = { bars, fastestId: fastest.id, fastestS, slowS, capped: slowest > slowS };
+  }
 
   return { header, rows, fastest, chart, timed: rows.filter((e) => e.elapsedTimeS !== null).length };
+}
+
+/**
+ * A bar's height in eighths of a row, from 1 (the slow end of the scale, and
+ * anything past the cap) to `8 × barRows` (the fastest).
+ */
+export function barHeight(t: number, chart: Pick<HistoryChart, "fastestS" | "slowS">, barRows: number): number {
+  const levels = 8 * barRows;
+  const { fastestS, slowS } = chart;
+  if (slowS <= fastestS) return levels;
+  const tc = Math.min(Math.max(t, fastestS), slowS);
+  return 1 + Math.round(((levels - 1) * (slowS - tc)) / (slowS - fastestS));
+}
+
+export interface ChartWindow {
+  /** The bars in view, oldest first. */
+  bars: HistoryBar[];
+  /** The selected bar's index in `bars`, or null when it isn't on the chart. */
+  selected: number | null;
+  /** Bars hidden to the right of the window (newer than it). */
+  offset: number;
+}
+
+/**
+ * The bars that fit in `capacity`, scrolled as little as needed to keep the
+ * selected effort's bar in view. The offset counts the bars hidden to the
+ * right, so older bars added on the left don't move the ones in view. When
+ * the selected effort has no bar, the window stays where it was.
+ */
+export function chartWindow(chart: HistoryChart, selectedId: string | undefined, chartOffset: number, capacity: number): ChartWindow {
+  const len = chart.bars.length;
+  const size = Math.max(1, Math.min(capacity, len));
+  const at = selectedId === undefined ? -1 : chart.bars.findIndex((b) => b.id === selectedId);
+  const offset =
+    at >= 0 ? resolveOffset(chartOffset, len - 1 - at, size, len) : Math.min(Math.max(chartOffset, 0), len - size);
+  const start = len - offset - size;
+  const bars = chart.bars.slice(start, start + size);
+  const selected = at >= start && at < start + size ? at - start : null;
+  return { bars, selected, offset };
 }

@@ -4,17 +4,19 @@ import { BrailleView } from "../../components/BrailleView.js";
 import { BLANK, type Cell, type Column, DataTable, fitColumns, MISSING } from "../../components/DataTable.js";
 import type { Units } from "../../config.js";
 import type { Repo, SegmentEffortRow } from "../../db/repo.js";
-import { distance, duration, grouped, rideDate } from "../../format.js";
-import { GUTTER, axisRow, plotChart, xToCell } from "../../render/chart.js";
-import { ACCENT } from "../../render/palette.js";
+import { distance, duration, elevation, grouped, rideDate } from "../../format.js";
+import { barCells, barMiddle, barStart, barWidth } from "../../render/bars.js";
+import { GUTTER, type Tick, axisRow, plotChart } from "../../render/chart.js";
+import { drawRoute, framing } from "../../render/map.js";
+import { ACCENT, ROUTE_DIM, SERIES_COLORS } from "../../render/palette.js";
 import { isIndoor } from "../../ride.js";
 import type { DetailService } from "../../sync/detail.js";
 import { COALESCE_MS } from "../Fitness/Fitness.js";
-import { dateTicks } from "../Fitness/fitnessData.js";
 import { AxisRow } from "./Charts.js";
 import { Muted } from "./common.js";
 import { badge } from "./Segments.js";
-import type { SegmentHistory as History } from "./historyData.js";
+import { type SegmentHistory as History, barHeight, chartWindow } from "./historyData.js";
+import type { SegmentProfile, SegmentTrack } from "./segmentTrack.js";
 
 /** Header, summary line and the table's header row. */
 const FIXED_ROWS = 3;
@@ -23,7 +25,7 @@ const MIN_CHART_ROWS = 3;
 const MIN_TABLE_ROWS = 3;
 
 export interface HistoryLayout {
-  /** Chart rows (plus one axis row), or 0 when there's no chart. */
+  /** Chart rows: the `★` row and the bar rows (plus one axis row), or 0 when there's no chart. */
   chartRows: number;
   /** The "a chart needs at least two efforts" note. */
   note: boolean;
@@ -33,7 +35,7 @@ export interface HistoryLayout {
 
 /**
  * Split `height` between the chart and the table: the chart gets up to 8 rows
- * and is left out when it would leave fewer than three table rows.
+ * (the `★` row and up to 7 bar rows) and is left out when it would leave fewer than three table rows.
  */
 export function historyLayout(height: number, timed: number): HistoryLayout {
   const avail = height - FIXED_ROWS;
@@ -43,13 +45,158 @@ export function historyLayout(height: number, timed: number): HistoryLayout {
   return { chartRows, note: false, tableRows: avail - chartRows - 1 };
 }
 
+/** Rows above the panel: the header and the summary line. */
+const PANEL_TOP_ROWS = 2;
+const PANEL_MIN_COLUMNS = 24;
+const PANEL_MAX_COLUMNS = 40;
+/** Columns the chart and table keep beside the panel, or the panel is left out. */
+const MIN_LEFT_COLUMNS = 50;
+const PANEL_GAP = 1;
+
+/** Columns and rows a titled border takes from what it wraps. */
+export const FRAME = 2;
+
+/**
+ * A dimmed rounded border with `title` set into its top edge. `height` is the
+ * outer height, borders included.
+ */
+function Frame(props: { title: string; width: number; height?: number; children: React.ReactNode }) {
+  const { title, width } = props;
+  const label = title.slice(0, Math.max(0, width - 5));
+  return (
+    <Box flexDirection="column" width={width} height={props.height}>
+      <Text wrap="truncate">
+        <Text color="gray" dimColor>
+          ╭─{" "}
+        </Text>
+        <Text dimColor bold>
+          {label}
+        </Text>
+        <Text color="gray" dimColor>
+          {" "}
+          {"─".repeat(Math.max(0, width - 5 - label.length))}╮
+        </Text>
+      </Text>
+      <Box flexDirection="column" flexGrow={1} borderStyle="round" borderTop={false} borderColor="gray" borderDimColor>
+        {props.children}
+      </Box>
+    </Box>
+  );
+}
+const MIN_MAP_ROWS = 6;
+const MIN_PROFILE_ROWS = 3;
+const MAX_PROFILE_ROWS = 5;
+
+export interface PanelLayout {
+  /** Panel columns, or 0 when there's no panel. */
+  columns: number;
+  /** Columns for the chart and the table. */
+  left: number;
+  /** Profile rows inside its border, or 0 when it's left out. */
+  profileRows: number;
+  /** Map rows inside its border. */
+  mapRows: number;
+}
+
+/**
+ * Split the history's width between the chart and table and the segment
+ * panel, and the panel's rows (all of them below the summary) between the
+ * profile and the map. The panel is a third of the width, 24 to 40 columns,
+ * and is left out unless 50 columns stay beside it. Each part's titled border
+ * takes two of the rows, and the rows returned are the ones inside; the
+ * profile is left out before the map gets fewer than 6.
+ */
+export function panelLayout(width: number, height: number): PanelLayout {
+  const columns = Math.min(PANEL_MAX_COLUMNS, Math.max(PANEL_MIN_COLUMNS, Math.floor(width / 3)));
+  const rows = height - PANEL_TOP_ROWS;
+  const none = { columns: 0, left: width, profileRows: 0, mapRows: 0 };
+  if (width - columns - PANEL_GAP < MIN_LEFT_COLUMNS || rows - FRAME < MIN_MAP_ROWS) return none;
+  const left = width - columns - PANEL_GAP;
+  if (rows - 2 * FRAME < MIN_PROFILE_ROWS + MIN_MAP_ROWS) return { columns, left, profileRows: 0, mapRows: rows - FRAME };
+  const profileRows = Math.min(MAX_PROFILE_ROWS, Math.max(MIN_PROFILE_ROWS, Math.round(rows / 4)));
+  return { columns, left, profileRows, mapRows: rows - 2 * FRAME - profileRows };
+}
+
+/** The minimum height the profile's scale spans, in metres, so a flat segment is drawn flat. */
+const PROFILE_MIN_SPAN_M = 10;
+
+/** The panel: the segment's elevation profile above a map of it on the selected ride, or notes where data is missing. */
+function SegmentPanel(props: { track: SegmentTrack | null; profile: SegmentProfile | null; layout: PanelLayout; units: Units }) {
+  const { track, profile, layout, units } = props;
+  const columns = layout.columns - FRAME;
+  const plot = useMemo(() => {
+    if (!profile || layout.profileRows === 0) return null;
+    const { x, y } = profile;
+    const fmt = (v: number) => `${v > 0 ? "+" : ""}${elevation(v, units)}`;
+    const lo = Math.min(...y);
+    const hi = Math.max(Math.max(...y), lo + PROFILE_MIN_SPAN_M);
+    const gutter = Math.max(fmt(hi).length, fmt(lo).length) + 1;
+    const p = plotChart(
+      { x, y },
+      {
+        columns,
+        rows: layout.profileRows,
+        kind: "area",
+        color: SERIES_COLORS.elevation,
+        xRange: [0, x[x.length - 1]!],
+        formatY: fmt,
+        gutter,
+        minYSpan: PROFILE_MIN_SPAN_M,
+      },
+    );
+    return p.fits && !p.empty ? p : null;
+  }, [profile, columns, layout.profileRows, units]);
+  const map = useMemo(() => {
+    if (track?.kind !== "ok" || !track.route) return null;
+    const size = { columns, rows: layout.mapRows };
+    const m = drawRoute(track.route, {
+      ...size,
+      viewport: framing(track.route, track.from, track.to, size),
+      highlight: {
+        from: track.from,
+        to: track.to,
+        color: ACCENT,
+        dim: ROUTE_DIM,
+      },
+    });
+    return m.fits ? m : null;
+  }, [track, columns, layout.mapRows]);
+
+  if (!track) return null;
+  return (
+    <Box flexDirection="column" width={layout.columns}>
+      {layout.profileRows > 0 ? (
+        <Frame title="Elevation" width={layout.columns} height={layout.profileRows + FRAME}>
+          <Box height={layout.profileRows} flexDirection="column">
+            {plot ? <BrailleView cells={plot.cells} gutter={plot.gutter} /> : <Muted>No elevation data for this segment.</Muted>}
+          </Box>
+        </Frame>
+      ) : null}
+      <Frame title="Map" width={layout.columns} height={layout.mapRows + FRAME}>
+        <Box height={layout.mapRows} flexDirection="column">
+          {track.kind !== "ok" ? (
+            <Muted>Can't show the segment for this ride.</Muted>
+          ) : map ? (
+            <BrailleView cells={map.cells} />
+          ) : (
+            <Muted>No GPS route for this ride.</Muted>
+          )}
+        </Box>
+      </Frame>
+    </Box>
+  );
+}
+
 export interface SegmentEfforts {
   efforts: SegmentEffortRow[];
   /** Rides with detail cached, of all cached rides. */
   progress: { fetched: number; total: number };
 }
 
-const NONE: SegmentEfforts = { efforts: [], progress: { fetched: 0, total: 0 } };
+const NONE: SegmentEfforts = {
+  efforts: [],
+  progress: { fetched: 0, total: 0 },
+};
 
 /**
  * A segment's cached efforts and the detail coverage, re-read when any ride's
@@ -72,7 +219,13 @@ export function useSegmentEfforts(repo: Repo, detail: Pick<DetailService, "subsc
     };
   }, [detail, segmentId]);
   return useMemo(
-    () => (segmentId === null ? NONE : { efforts: repo.segmentEfforts(segmentId), progress: repo.detailProgress() }),
+    () =>
+      segmentId === null
+        ? NONE
+        : {
+            efforts: repo.segmentEfforts(segmentId),
+            progress: repo.detailProgress(),
+          },
     [repo, segmentId, version],
   );
 }
@@ -90,28 +243,47 @@ const COLUMNS: Column<Id>[] = [
 ];
 const DROP: Id[] = ["power", "hr"];
 
+/** Bars that fit in `plotColumns` at their narrowest: one column each, with a blank column between. */
+export const chartCapacity = (plotColumns: number): number => Math.max(1, Math.ceil(plotColumns / 2));
+
+/** A y label right-aligned in the gutter, with a space before the plot. */
+const gutterLabel = (s: string): string => s.slice(0, GUTTER - 1).padStart(GUTTER - 1) + " ";
+
 export function SegmentHistory(props: {
   history: History;
   progress: { fetched: number; total: number };
   selectedIndex: number;
   offset: number;
+  /** Bars hidden to the right of the chart window. */
+  chartOffset: number;
+  /** The selected effort's route slice, for the panel's map. */
+  track: SegmentTrack | null;
+  /** The segment's elevation profile, for the panel. */
+  profile: SegmentProfile | null;
   units: Units;
   now: Date;
   width: number;
   height: number;
 }) {
   const { history: h, units } = props;
-  const layout = historyLayout(props.height, h.timed);
+  const layout = historyLayout(props.height - FRAME, h.timed);
   const selected = h.rows[props.selectedIndex];
-  const plotColumns = props.width - GUTTER;
+  const panel = panelLayout(props.width, props.height);
+  const inner = panel.left - FRAME;
+  const plotColumns = inner - GUTTER;
 
-  const plot = useMemo(
-    () =>
-      h.chart && layout.chartRows > 0
-        ? plotChart({ x: h.chart.x, y: h.chart.y }, { columns: props.width, rows: layout.chartRows, kind: "line", color: ACCENT, xRange: h.chart.range, formatY: duration })
-        : null,
-    [h.chart, layout.chartRows, props.width],
-  );
+  const barRows = layout.chartRows - 1;
+  const win = h.chart && layout.chartRows > 0 ? chartWindow(h.chart, selected?.id, props.chartOffset, chartCapacity(plotColumns)) : null;
+  const bw = win ? barWidth(win.bars.length, plotColumns) : 1;
+  const bars =
+    h.chart && win
+      ? barCells(
+          win.bars.map((b) => barHeight(b.elapsedS, h.chart!, barRows)),
+          barRows,
+          win.bars.map((b) => (b.id === h.chart!.fastestId ? ACCENT : undefined)),
+          bw,
+        )
+      : null;
 
   if (!h.header) return <Text>No cached efforts on this segment.</Text>;
 
@@ -121,7 +293,7 @@ export function SegmentHistory(props: {
 
   const anyIndoor = h.rows.some(isIndoor);
   const columns = anyIndoor ? COLUMNS : COLUMNS.filter((c) => c.id !== "power");
-  const fitted = fitColumns(columns, DROP, props.width);
+  const fitted = fitColumns(columns, DROP, inner);
   const opt = (v: number | null, f: (n: number) => string): Cell => (v === null ? MISSING : { text: f(v) });
   const rows = h.rows.map((e): Record<Id, Cell> => {
     const b = badge(e);
@@ -139,13 +311,32 @@ export function SegmentHistory(props: {
   let chart: React.ReactNode = null;
   if (layout.note) {
     chart = <Muted>A chart needs at least two efforts with a time.</Muted>;
-  } else if (h.chart && plot?.fits && !plot.empty) {
-    const at = selected ? h.chart.ids.indexOf(selected.id) : -1;
-    const col = at >= 0 ? xToCell(h.chart.x[at]!, h.chart.range, plotColumns) : undefined;
-    const ticks = dateTicks(h.chart.range, plotColumns);
+  } else if (h.chart && win && bars) {
+    const c = h.chart;
+    const star = win.bars.findIndex((b) => b.id === c.fastestId);
+    const gutter = Array.from({ length: barRows }, (_, r) =>
+      gutterLabel(r === 0 ? duration(c.fastestS) : r === barRows - 1 ? `${duration(c.slowS)}${c.capped ? "+" : ""}` : ""),
+    );
+    const now = props.now;
+    const last = barStart(win.bars.length - 1, bw) + bw - 1;
+    const first: Tick = {
+      col: 0,
+      label: rideDate(win.bars[0]!.startDateLocal, now),
+    };
+    const ticks: Tick[] = [first];
+    if (win.bars.length > 1) {
+      const label = rideDate(win.bars[win.bars.length - 1]!.startDateLocal, now);
+      const col = Math.max(0, last - label.length + 1);
+      if (col >= first.label.length + 1) ticks.push({ col, label });
+    }
+    const col = win.selected === null ? undefined : barMiddle(win.selected, bw);
     chart = (
       <Box flexDirection="column">
-        <BrailleView cells={plot.cells} gutter={plot.gutter} overlay={col} />
+        <Text wrap="truncate">
+          {" ".repeat(GUTTER + (star >= 0 ? barMiddle(star, bw) : 0))}
+          {star >= 0 ? <Text color={ACCENT}>★</Text> : null}
+        </Text>
+        <BrailleView cells={bars} gutter={gutter} />
         {col !== undefined ? (
           <AxisRow unit="" row={axisRow(ticks, plotColumns, col)} col={col} />
         ) : (
@@ -181,8 +372,19 @@ export function SegmentHistory(props: {
           </Text>
         ) : null}
       </Text>
-      {chart}
-      <DataTable fitted={fitted} rows={rows} selectedIndex={props.selectedIndex} offset={props.offset} height={layout.tableRows} />
+      <Box>
+        <Frame title="Efforts" width={panel.left}>
+          <Box flexDirection="column" width={inner}>
+            {chart}
+            <DataTable fitted={fitted} rows={rows} selectedIndex={props.selectedIndex} offset={props.offset} height={layout.tableRows} />
+          </Box>
+        </Frame>
+        {panel.columns > 0 ? (
+          <Box marginLeft={PANEL_GAP}>
+            <SegmentPanel track={props.track} profile={props.profile} layout={panel} units={units} />
+          </Box>
+        ) : null}
+      </Box>
     </Box>
   );
 }

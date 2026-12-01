@@ -169,3 +169,21 @@ describe("zero line", () => {
     expect(r.cells.flat().some((c) => c.color === ZERO_LINE_COLOR)).toBe(false);
   });
 });
+
+describe("minYSpan", () => {
+  const x = Array.from({ length: 50 }, (_, i) => i);
+  const o = { columns: 30, rows: 4, kind: "area" as const, xRange: [0, 49] as const, formatY: (v: number) => `${v}`, gutter: 5 };
+
+  test("a flat series gets its top raised, and sits low", () => {
+    const r = plotted(plotChart({ x, y: x.map((i) => (i % 2) * 3) }, { ...o, minYSpan: 10 }));
+    expect(r.yMin).toBe(0);
+    expect(r.yMax).toBe(10);
+    expect(r.gutter[0]).toContain("10");
+    expect(rowText(r.cells[0]!).trim()).toBe("");
+  });
+
+  test("a series wider than the span is left alone", () => {
+    const r = plotted(plotChart({ x, y: x.map((i) => i) }, { ...o, minYSpan: 10 }));
+    expect([r.yMin, r.yMax]).toEqual([0, 49]);
+  });
+});

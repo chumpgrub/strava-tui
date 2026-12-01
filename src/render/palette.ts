@@ -10,6 +10,9 @@ export const SERIES_COLORS = {
 /** Strava orange, used for accents such as the readout label. */
 export const ACCENT = "#fc4c02";
 
+/** The rest of the route around a highlighted segment: present for context, quiet beside the accent. */
+export const ROUTE_DIM = "#4b5058";
+
 /** The route colour gradient, low to high (blue → green → yellow → orange → red), shared by every metric. */
 export const ROUTE_GRADIENT = ["#3b82f6", "#22c55e", "#a3e635", "#facc15", "#f97316", "#ef4444"] as const;
 

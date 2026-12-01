@@ -24,19 +24,22 @@ const GAP = 1;
 export interface FittedColumns<Id extends string> {
   columns: Column<Id>[];
   flexWidth: number;
+  /** The columns' width, the marker not included. */
   width: number;
 }
 
 /**
- * Columns that fit in `width` cells: drop `dropOrder` columns until the flexible
- * column gets at least `minFlex` cells, and give it the rest.
+ * Columns that fit a table `tableWidth` cells wide, the `›` marker included:
+ * drop `dropOrder` columns until the flexible column gets at least `minFlex`
+ * cells, and give it the rest.
  */
 export function fitColumns<Id extends string>(
   all: readonly Column<Id>[],
   dropOrder: readonly Id[],
-  width: number,
+  tableWidth: number,
   minFlex = 12,
 ): FittedColumns<Id> {
+  const width = tableWidth - MARKER_WIDTH;
   const dropped = new Set<Id>();
   const visible = () => all.filter((c) => !dropped.has(c.id));
   const flex = () => {

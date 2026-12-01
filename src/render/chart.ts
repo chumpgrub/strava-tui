@@ -30,6 +30,8 @@ export interface ChartOptions {
   gutter?: number;
   /** Draw a dim line at 0 when the y range crosses it. */
   zeroLine?: boolean;
+  /** The least the y range spans: a narrower range has its top raised to `yMin + minYSpan`. */
+  minYSpan?: number;
 }
 
 export type ChartResult =
@@ -96,6 +98,7 @@ export function plotChart(input: Series | readonly Series[], opts: ChartOptions)
     }
   }
   if (yMin === Infinity) return { fits: true, empty: true };
+  if (opts.minYSpan !== undefined && yMax - yMin < opts.minYSpan) yMax = yMin + opts.minYSpan;
 
   const canvas = new BrailleCanvas(plotColumns, opts.rows);
   const dotW = canvas.dotWidth;

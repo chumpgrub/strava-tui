@@ -21,8 +21,9 @@ import { LAPS_OVERHEAD, Laps, type LapsView, splitsFor } from "./Laps.js";
 import { Overview } from "./Overview.js";
 import { RouteMap, buildMapData, mapSize, nextMetric } from "./RouteMap.js";
 import { SEGMENT_OVERHEAD, Segments } from "./Segments.js";
-import { SegmentHistory, historyLayout, useSegmentEfforts } from "./SegmentHistory.js";
-import { buildSegmentHistory } from "./historyData.js";
+import { FRAME, SegmentHistory, chartCapacity, historyLayout, panelLayout, useSegmentEfforts } from "./SegmentHistory.js";
+import { buildSegmentHistory, chartWindow } from "./historyData.js";
+import { useSegmentProfile, useSegmentTrack } from "./segmentTrack.js";
 import { Zones } from "./Zones.js";
 
 export const RIDE_KEYS: KeyHelp = [
@@ -57,8 +58,11 @@ type TableKey = "segments" | "laps" | "splits";
 
 type ExportMessage = { kind: "ok" | "error"; text: string };
 
-/** The open segment history: the segment, the effort it was opened from, and the selected effort. */
-type HistoryState = { segmentId: number; fromEffortId: string; effortId: string; offset: number };
+/**
+ * The open segment history: the segment, the effort it was opened from, the
+ * selected effort, the table's offset and the chart's (bars hidden to the right).
+ */
+type HistoryState = { segmentId: number; fromEffortId: string; effortId: string; offset: number; chartOffset: number };
 
 /** `path` with the home directory shortened to `~`. */
 export function tildify(p: string, home: string): string {
@@ -148,19 +152,25 @@ export function RideDetail(props: {
     () => (history ? buildSegmentHistory(segmentEfforts.efforts, history.fromEffortId) : null),
     [segmentEfforts, history?.fromEffortId],
   );
-  /** The history's selected row and scroll offset, resolved from the selected effort's ID. */
+  /** The chart window's offset, resolved to keep `effortId`'s bar in view. */
+  const historyChartOffset = (chartOffset: number, effortId: string | undefined): number =>
+    historyData?.chart ? chartWindow(historyData.chart, effortId, chartOffset, chartCapacity(panelLayout(width - 2, height).left - FRAME - GUTTER)).offset : chartOffset;
+  /** The history's selected row and scroll offsets, resolved from the selected effort's ID. */
   const historySel = (() => {
-    if (!history || !historyData) return { index: 0, offset: 0, rows: 1 };
+    if (!history || !historyData) return { index: 0, offset: 0, rows: 1, chartOffset: 0 };
     const len = historyData.rows.length;
-    const rows = Math.max(1, historyLayout(height, historyData.timed).tableRows);
+    const rows = Math.max(1, historyLayout(height - FRAME, historyData.timed).tableRows);
     const index = Math.max(0, historyData.rows.findIndex((e) => e.id === history.effortId));
-    return { index, offset: resolveOffset(history.offset, index, rows, len), rows };
+    return { index, offset: resolveOffset(history.offset, index, rows, len), rows, chartOffset: historyChartOffset(history.chartOffset, historyData.rows[index]?.id) };
   })();
+  const segmentProfile = useSegmentProfile(props.repo, historyOpen ? segmentEfforts.efforts : null);
+  const segmentTrack = useSegmentTrack(props.repo, props.detail, historyOpen && historyData ? historyData.rows[historySel.index] : undefined);
   const moveHistory = (i: number) => {
     if (!history || !historyData || historyData.rows.length === 0) return;
     const index = Math.min(Math.max(i, 0), historyData.rows.length - 1);
     const offset = resolveOffset(historySel.offset, index, historySel.rows, historyData.rows.length);
-    setHistory({ ...history, effortId: historyData.rows[index]!.id, offset });
+    const effortId = historyData.rows[index]!.id;
+    setHistory({ ...history, effortId, offset, chartOffset: historyChartOffset(historySel.chartOffset, effortId) });
   };
   const changeTab = (t: Tab) => {
     if (t !== tab) setHistory(null);
@@ -231,7 +241,7 @@ export function RideDetail(props: {
       else if (key.return && tab === "Segments" && !historyOpen) {
         const efforts = rd.data?.detail ? rd.data.efforts : [];
         const e = efforts[Math.min(sel.segments.index, efforts.length - 1)];
-        if (e) setHistory({ segmentId: e.segmentId, fromEffortId: e.id, effortId: e.id, offset: 0 });
+        if (e) setHistory({ segmentId: e.segmentId, fromEffortId: e.id, effortId: e.id, offset: 0, chartOffset: 0 });
       }
       else if (input === "o") void Promise.resolve(props.openBrowser(stravaActivityUrl(props.id))).catch(() => undefined);
       // `r` also starts a sync, through the global handler.
@@ -372,6 +382,9 @@ export function RideDetail(props: {
             progress={segmentEfforts.progress}
             selectedIndex={historySel.index}
             offset={historySel.offset}
+            chartOffset={historySel.chartOffset}
+            track={segmentTrack}
+            profile={segmentProfile}
             units={units}
             now={props.now}
             width={width - 2}
