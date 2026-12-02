@@ -37,8 +37,11 @@ function seeded(n: number, fetch: typeof globalThis.fetch, config?: string) {
 /** The text of the selected row (marked with ›). */
 const selected = (frame = "") => frame.split("\n").find((l) => l.includes("›"));
 
-/** Widen the terminal so full ride names fit next to every column (the default 100 leaves the name 10 cells). */
-async function widen(ui: ReturnType<typeof render>, columns = 120) {
+/**
+ * Widen the terminal so full ride names fit next to every column (the default
+ * 100 leaves the name 10 cells). 119 is the widest the feed gets without the side panel.
+ */
+async function widen(ui: ReturnType<typeof render>, columns = 119) {
   Object.defineProperty(ui.stdout, "columns", { value: columns, configurable: true });
   ui.stdout.emit("resize");
   await tick();
@@ -247,7 +250,7 @@ describe("feed screen", () => {
     const narrow = ui.lastFrame()!;
     expect(narrow).not.toContain("Speed");
     expect(Math.max(...narrow.split("\n").map((l) => stringWidth(l)))).toBeLessThanOrEqual(60);
-    setColumns(160);
+    setColumns(119);
     await tick();
     expect(ui.lastFrame()).toContain("Speed");
     expect(ui.lastFrame()).toContain("RE");

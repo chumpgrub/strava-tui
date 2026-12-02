@@ -78,6 +78,8 @@ export interface FeedRide {
   gearId: string | null;
   prCount: number | null;
   sufferScore: number | null;
+  /** Strava's energy figure from the cached summary (indoor rides have it). */
+  kilojoules: number | null;
 }
 
 export interface CachedGear {
@@ -199,6 +201,7 @@ type FeedTuple = [
   gearId: string | null,
   prCount: number | null,
   sufferScore: number | null,
+  kilojoules: number | null,
 ];
 
 const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
@@ -384,7 +387,8 @@ export class Repo {
     if (!this.feedStatement) {
       this.feedStatement = this.db.prepare(
         `SELECT id, sport_type, name, start_date_utc, start_date_local, distance_m, moving_time_s,
-                elevation_gain_m, avg_speed_mps, avg_hr, avg_watts, trainer, gear_id, pr_count, suffer_score
+                elevation_gain_m, avg_speed_mps, avg_hr, avg_watts, trainer, gear_id, pr_count, suffer_score,
+                json_extract(raw_json, '$.kilojoules')
          FROM activities ORDER BY start_date_utc DESC, id DESC`,
       );
       this.feedStatement.setReturnArrays(true);
@@ -406,6 +410,7 @@ export class Repo {
       gearId: t[12],
       prCount: t[13],
       sufferScore: t[14],
+      kilojoules: t[15],
     }));
   }
 

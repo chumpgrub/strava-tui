@@ -26,6 +26,7 @@ const ride = (id: number, over: Partial<FeedRide> = {}): FeedRide => ({
   gearId: null,
   prCount: 0,
   sufferScore: 55,
+  kilojoules: null,
   ...over,
 });
 

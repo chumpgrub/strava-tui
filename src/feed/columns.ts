@@ -50,8 +50,19 @@ export interface Layout {
   nameWidth: number;
 }
 
-/** Columns that fit in `width` cells, with the name column taking the rest. */
-export function layoutColumns(width: number): Layout {
+/** The columns beside the side panel: none of them is dropped. */
+export const SLIM_COLUMNS: readonly ColumnId[] = ["date", "type", "name", "distance", "time", "elevation"];
+
+/**
+ * Columns that fit in `width` cells, with the name column taking the rest.
+ * `slim` is the set beside the side panel, which drops nothing.
+ */
+export function layoutColumns(width: number, slim = false): Layout {
+  if (slim) {
+    const columns = COLUMNS.filter((c) => SLIM_COLUMNS.includes(c.id));
+    const fixed = columns.reduce((sum, c) => sum + c.width, 0) + GAP * (columns.length - 1);
+    return { columns, nameWidth: Math.max(1, width - fixed) };
+  }
   const dropped = new Set<ColumnId>();
   const visible = () => COLUMNS.filter((c) => !dropped.has(c.id));
   const nameWidth = () => {

@@ -15,6 +15,9 @@ export interface FeedUiState {
   sort: FeedSort;
   /** Header column that `s` sorts by; may be dropped from the layout (see `effectiveCursor`). */
   cursor: SortColumn;
+  /** Weeks the side panel's chart is panned back from the range's right end. */
+  chartOffset: number;
+  sortMenuOpen: boolean;
 }
 
 export const INITIAL_FEED_STATE: FeedUiState = {
@@ -26,7 +29,17 @@ export const INITIAL_FEED_STATE: FeedUiState = {
   panelOpen: false,
   sort: DEFAULT_SORT,
   cursor: "date",
+  chartOffset: 0,
+  sortMenuOpen: false,
 };
+
+/**
+ * A new sort, keeping `selectedId` selected. The chart returns to the right end
+ * unless the new sort is by date (where the selection keeps it in place).
+ */
+export function withSort(s: FeedUiState, sort: FeedSort, selectedId: number | undefined): FeedUiState {
+  return { ...s, sort, selectedId: selectedId ?? s.selectedId, chartOffset: sort.column === "date" ? s.chartOffset : 0 };
+}
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(Math.max(n, lo), hi);
 

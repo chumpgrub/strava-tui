@@ -30,7 +30,7 @@ The feed SHALL render from the local store alone, without waiting for the networ
 - **THEN** the feed shows a message saying no rides were found
 
 ### Requirement: Feed columns
-Each row SHALL show the following columns:
+When the side panel is not shown (see `feed-panel`), each row SHALL show the following columns; beside the panel, the table shows the slim set defined there:
 - date (local start date)
 - type: the ride's type label, as defined by the type filter (see "Filter panel"): `indoor` when the sport type is `VirtualRide` or the trainer flag is set, otherwise `road`, `gravel`, `mtb`, `e-bike`, `e-mtb` or `velomobile` for its sport type
 - name
@@ -68,6 +68,10 @@ Average power SHALL be shown only for indoor rides; outdoor rides leave that cel
 #### Scenario: Unknown sport type
 - **WHEN** a cached ride has a sport type with no type label
 - **THEN** its type cell shows a muted `—`
+
+#### Scenario: Slim columns beside the panel
+- **WHEN** the side panel is shown
+- **THEN** the rows show date, type, name, distance, moving time and elevation only
 
 ### Requirement: Units and formatting
 Distance, elevation and speed SHALL follow the `units` setting: kilometres, metres and km/h for `metric`, and miles, feet and mph for `imperial`. Distance SHALL show one decimal place. Moving time SHALL be `H:MM:SS`, or `M:SS` under an hour. Dates SHALL show weekday, day and month (for example `Mon 24 Nov`) for the current year, and day, month and year (for example `24 Nov 2025`) for earlier years.
@@ -325,7 +329,7 @@ Applying the panel SHALL filter the feed, and the active filters SHALL be summar
 - **THEN** the feed says no rides match and how to clear the filters
 
 ### Requirement: Weekly distance chart
-Above the table, the feed SHALL show total ride distance per week for the last 12 weeks, including the current one. Weeks start on Monday, in the ride's local time. The chart and its stats SHALL cover all cached rides, regardless of search, filters or sort.
+When the side panel is not shown (see `feed-panel`), above the table the feed SHALL show total ride distance per week for the last 12 weeks, including the current one. Weeks start on Monday, in the ride's local time. The chart and its stats SHALL cover all cached rides, regardless of search, filters or sort.
 
 The feed SHALL draw the chart in one of three forms, chosen by the terminal height so that the table always keeps at least 10 ride rows when a band is shown:
 
@@ -372,6 +376,11 @@ The stats line SHALL show this week's distance, number of rides (`1 ride`, `3 ri
 #### Scenario: Month labels
 - **WHEN** the 12 weeks run from mid-September to early December
 - **THEN** the axis row shows `Sep` under the first bar, and `Oct`, `Nov` and `Dec` under the bars of the weeks that contain the 1st of those months
+
+#### Scenario: Not shown beside the panel
+- **WHEN** the terminal is wide enough for the side panel
+- **THEN** no band is shown above the table; the panel's own weekly chart is shown instead
+
 ### Requirement: Opening a ride
 Pressing `Enter` on a selected ride SHALL open the ride detail screen for that ride, as described in `ride-detail`. `Esc` SHALL return to the feed with the same selection, search, filters, sort, header cursor and scroll position.
 
@@ -386,3 +395,22 @@ Pressing `Enter` on a selected ride SHALL open the ride detail screen for that r
 #### Scenario: Opens ride detail
 - **WHEN** the user presses `Enter` on a ride
 - **THEN** the ride detail screen opens on its Overview tab for that ride
+
+### Requirement: Sort menu
+Pressing `S` in the feed SHALL open a sort menu listing every sortable field in column order: date, type, name, distance, moving time, elevation, average speed, average HR, average power, PR count and relative effort, whether or not the field is shown in the table. The current sort field SHALL be marked with its direction (`▼` or `▲`). `j`/`↓` and `k`/`↑` move through the list, `Enter` sorts by the highlighted field (or reverses the direction when it is already the sort field, as `s` does), and `Esc` closes the menu without changing the sort. Choosing a field keeps the selected ride selected. While the menu is open, other feed keys SHALL NOT act. A sort on a field not shown in the table SHALL be shown in the summary line, as described in "Column sorting". `S` SHALL be listed in the feed's help.
+
+#### Scenario: Sort by a hidden field
+- **WHEN** the side panel is shown, so HR is not in the table, and the user presses `S`, moves to `HR` and presses `Enter`
+- **THEN** the feed is sorted by HR, highest first, and the summary line shows `sort: HR ▼`
+
+#### Scenario: Reverse from the menu
+- **WHEN** the feed is sorted by distance, descending, and the user chooses `Distance` in the menu
+- **THEN** the feed is sorted by distance, ascending
+
+#### Scenario: Cancel
+- **WHEN** the user opens the menu, moves to `RE` and presses `Esc`
+- **THEN** the menu closes and the sort is unchanged
+
+#### Scenario: Selection kept
+- **WHEN** the third ride is selected and the user sorts by elevation from the menu
+- **THEN** the same ride is still selected, at its new position

@@ -155,6 +155,15 @@ describe("Repo", () => {
     expect(r.latestStartUtc()).toBe("2026-11-20T08:00:00Z");
   });
 
+  test("feed listing reads kJ from the raw summary", () => {
+    const r = repo();
+    r.upsertActivity(activity({ id: 1, kilojoules: 640.5 }));
+    r.upsertActivity(activity({ id: 2, start_date: "2026-11-01T08:00:00Z" }));
+    const rows = r.listFeedRides();
+    expect(rows.find((x) => x.id === 1)?.kilojoules).toBe(640.5);
+    expect(rows.find((x) => x.id === 2)?.kilojoules).toBeNull();
+  });
+
   test("deleteRidesInWindow removes only unkept rides inside the window", () => {
     const r = repo();
     r.upsertActivity(activity({ id: 1, start_date: "2026-11-21T08:00:00Z" }));

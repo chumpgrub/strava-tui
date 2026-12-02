@@ -14,6 +14,8 @@ const DOT_BITS = [
 export interface Cell {
   ch: string;
   color?: string;
+  /** Drawn in inverse video (the calendar's selected day). */
+  inverse?: boolean;
 }
 
 export interface Run {
@@ -114,7 +116,7 @@ export function toRuns(row: readonly Cell[], overlay?: number, mark?: { col: num
   row.forEach((orig, i) => {
     const marked = mark !== undefined && i === mark.col;
     const cell: Cell = marked ? { ch: mark.ch } : orig;
-    const inverse = i === overlay || marked;
+    const inverse = i === overlay || marked || Boolean(orig.inverse);
     const last = runs[runs.length - 1];
     // A blank cell shows no colour, so it can join whatever run precedes it.
     const joins = last !== undefined && Boolean(last.inverse) === inverse && (cell.ch === " " || last.color === cell.color);

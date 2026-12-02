@@ -30,6 +30,7 @@ function ride(over: Partial<FeedRide> = {}): FeedRide {
     gearId: "b1",
     prCount: 2,
     sufferScore: 55,
+    kilojoules: null,
     ...over,
   };
 }

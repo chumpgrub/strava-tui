@@ -79,6 +79,7 @@ function SignedInShell(props: ShellProps) {
         <Feed
           rides={rides}
           gear={gear}
+          repo={services.repo}
           units={units}
           now={now}
           size={size}
