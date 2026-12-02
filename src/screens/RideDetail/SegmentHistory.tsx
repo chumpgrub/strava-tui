@@ -2,6 +2,7 @@ import { Box, Text } from "ink";
 import { useEffect, useMemo, useState } from "react";
 import { BrailleView } from "../../components/BrailleView.js";
 import { BLANK, type Cell, type Column, DataTable, fitColumns, MISSING } from "../../components/DataTable.js";
+import { FRAME, Frame } from "../../components/Frame.js";
 import type { Units } from "../../config.js";
 import type { Repo, SegmentEffortRow } from "../../db/repo.js";
 import { distance, duration, elevation, grouped, rideDate } from "../../format.js";
@@ -53,36 +54,8 @@ const PANEL_MAX_COLUMNS = 40;
 const MIN_LEFT_COLUMNS = 50;
 const PANEL_GAP = 1;
 
-/** Columns and rows a titled border takes from what it wraps. */
-export const FRAME = 2;
+export { FRAME };
 
-/**
- * A dimmed rounded border with `title` set into its top edge. `height` is the
- * outer height, borders included.
- */
-function Frame(props: { title: string; width: number; height?: number; children: React.ReactNode }) {
-  const { title, width } = props;
-  const label = title.slice(0, Math.max(0, width - 5));
-  return (
-    <Box flexDirection="column" width={width} height={props.height}>
-      <Text wrap="truncate">
-        <Text color="gray" dimColor>
-          ╭─{" "}
-        </Text>
-        <Text dimColor bold>
-          {label}
-        </Text>
-        <Text color="gray" dimColor>
-          {" "}
-          {"─".repeat(Math.max(0, width - 5 - label.length))}╮
-        </Text>
-      </Text>
-      <Box flexDirection="column" flexGrow={1} borderStyle="round" borderTop={false} borderColor="gray" borderDimColor>
-        {props.children}
-      </Box>
-    </Box>
-  );
-}
 const MIN_MAP_ROWS = 6;
 const MIN_PROFILE_ROWS = 3;
 const MAX_PROFILE_ROWS = 5;

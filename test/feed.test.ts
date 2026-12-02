@@ -4,9 +4,11 @@ import { COLUMNS, effectiveCursor, layoutColumns, layoutWidth, rideCells, sortab
 import { typeOptions } from "../src/components/FilterPanel.js";
 import { applyFilters, DEFAULT_FILTERS, describeFilters, isIndoor, isValidDate, type Filters } from "../src/feed/filter.js";
 import { fuzzyMatch } from "../src/feed/fuzzy.js";
+import { feedLayout } from "../src/feed/layout.js";
 import { DEFAULT_SORT, firstDirection, isDefaultSort, nextSort, sortRides } from "../src/feed/sort.js";
-import { sparkline, weeklyDistance } from "../src/feed/weekly.js";
-import { distance, duration, elevation, rideDate, speed } from "../src/format.js";
+import { peakLabel, statsLine, weekHeights } from "../src/components/WeeklyChart.js";
+import { monthTicks, sparkline, vsAverage, weeklyDistance, type WeeklyTotals } from "../src/feed/weekly.js";
+import { dayNumber, distance, duration, elevation, fromDayNumber, rideDate, speed } from "../src/format.js";
 
 // Local noon, so date maths doesn't depend on the test machine's timezone.
 const NOW = new Date(2026, 10, 28, 12, 0, 0); // Sat 28 Nov 2026
@@ -181,6 +183,113 @@ describe("weekly sparkline", () => {
     expect(line).toHaveLength(12);
     expect(line[4]).toBe("▁");
     expect(line[10]).toBe("█");
+  });
+
+  test("this week's rides and moving time, and the first Monday", () => {
+    const w = weeklyDistance(
+      [
+        ride({ startDateLocal: "2026-11-23T08:00:00Z", movingTimeS: 3600 }),
+        ride({ startDateLocal: "2026-11-28T08:00:00Z", movingTimeS: 1800 }),
+        ride({ startDateLocal: "2026-11-22T08:00:00Z", movingTimeS: 9999 }), // last week
+      ],
+      NOW,
+    );
+    expect(w.thisWeekRides).toBe(2);
+    expect(w.thisWeekTimeS).toBe(5400);
+    expect(fromDayNumber(w.firstMonday)).toEqual({ year: 2026, month: 9, day: 7 });
+  });
+});
+
+describe("feedLayout", () => {
+  test("full band with up to 5 bar rows, then fewer, keeping 10 table rows", () => {
+    expect(feedLayout(40, 0)).toEqual({ step: "full", barRows: 5, tableRows: 22 });
+    expect(feedLayout(30, 0)).toEqual({ step: "full", barRows: 5, tableRows: 12 });
+    expect(feedLayout(27, 0)).toEqual({ step: "full", barRows: 4, tableRows: 10 });
+    expect(feedLayout(26, 0)).toEqual({ step: "full", barRows: 3, tableRows: 10 });
+  });
+
+  test("compact band, then the flat sparkline line", () => {
+    expect(feedLayout(25, 0)).toEqual({ step: "compact", barRows: 2, tableRows: 11 });
+    expect(feedLayout(24, 0)).toEqual({ step: "compact", barRows: 2, tableRows: 10 });
+    expect(feedLayout(23, 0)).toEqual({ step: "flat", barRows: 0, tableRows: 16 });
+    expect(feedLayout(20, 0)).toEqual({ step: "flat", barRows: 0, tableRows: 13 });
+  });
+
+  test("the summary line and search box count against the table", () => {
+    expect(feedLayout(40, 2)).toEqual({ step: "full", barRows: 5, tableRows: 20 });
+    expect(feedLayout(25, 1)).toEqual({ step: "compact", barRows: 2, tableRows: 10 });
+    expect(feedLayout(24, 2)).toEqual({ step: "flat", barRows: 0, tableRows: 15 });
+  });
+});
+
+describe("weekly band", () => {
+  const totals = (over: Partial<WeeklyTotals>): WeeklyTotals => ({
+    weeks: [],
+    firstMonday: 0,
+    thisWeek: 0,
+    thisWeekRides: 0,
+    thisWeekTimeS: 0,
+    average: 0,
+    ...over,
+  });
+
+  test("stats line", () => {
+    const t = totals({ thisWeek: 84_200, thisWeekRides: 2, thisWeekTimeS: 15_150, average: 142_000 });
+    expect(statsLine(t, "metric")).toBe("this week 84.2 km · 2 rides · 4:12:30 · ▼ 41% vs avg · avg 142.0 km/wk");
+  });
+
+  test("stats line with no rides this week, one ride, level and no average", () => {
+    expect(statsLine(totals({ average: 100_000 }), "metric")).toBe("this week 0.0 km · 0 rides · ▼ 100% vs avg · avg 100.0 km/wk");
+    expect(statsLine(totals({ thisWeek: 100_000, thisWeekRides: 1, thisWeekTimeS: 1805, average: 100_000 }), "metric")).toBe(
+      "this week 100.0 km · 1 ride · 30:05 · ±0% vs avg · avg 100.0 km/wk",
+    );
+    expect(statsLine(totals({}), "imperial")).toBe("this week 0.0 mi · 0 rides · avg 0.0 mi/wk");
+  });
+
+  test("peak label: centred over the tallest bar, latest week wins a tie, kept inside the plot", () => {
+    // bar 2 of width 3 spans columns 8–10, middle 9; "74 mi" (5 wide) centres at 7
+    expect(peakLabel([0, 50_000, 119_091], 3, 50, "imperial")).toEqual({ col: 7, text: "74 mi" });
+    expect(peakLabel([100_000, 100_000, 0], 3, 50, "metric")).toEqual({ col: 3, text: "100 km" });
+    expect(peakLabel([0, 0, 100_000], 1, 5, "metric")).toEqual({ col: 0, text: "100 km" }); // clamped at both ends
+    expect(peakLabel([10_000, 0, 0, 0, 0, 0, 0, 100_000], 3, 32, "metric")).toEqual({ col: 26, text: "100 km" });
+    expect(peakLabel([0, 0], 3, 50, "metric")).toBeNull();
+  });
+
+  test("bar heights: largest fills, empty week draws nothing, small weeks still show", () => {
+    expect(weekHeights([0, 100, 50, 0.1], 5)).toEqual([0, 40, 20, 1]);
+    expect(weekHeights([0, 0], 5)).toEqual([0, 0]);
+  });
+});
+
+describe("vsAverage", () => {
+  test("above, below, level and a zero average", () => {
+    expect(vsAverage({ thisWeek: 112, average: 100 })).toBe(12);
+    expect(vsAverage({ thisWeek: 84.2, average: 142 })).toBe(-41);
+    expect(vsAverage({ thisWeek: 0, average: 100 })).toBe(-100);
+    expect(vsAverage({ thisWeek: 100.2, average: 100 })).toBe(0);
+    expect(vsAverage({ thisWeek: 50, average: 0 })).toBeNull();
+  });
+});
+
+describe("monthTicks", () => {
+  const sep7 = dayNumber({ year: 2026, month: 9, day: 7 });
+
+  test("first bar gets its month, later bars the month whose 1st they hold", () => {
+    // Weeks from Mon 7 Sep: 28 Sep holds 1 Oct (bar 3), 26 Oct holds 1 Nov (bar 7)
+    expect(monthTicks(sep7, 12, 3)).toEqual([
+      { col: 0, label: "Sep" },
+      { col: 12, label: "Oct" },
+      { col: 28, label: "Nov" },
+    ]);
+  });
+
+  test("a label that would touch the previous one is left out", () => {
+    // Mon 24 Aug is bar 0 (Aug); bar 1 (Mon 31 Aug) holds 1 Sep, 2 columns along
+    const aug24 = dayNumber({ year: 2026, month: 8, day: 24 });
+    expect(monthTicks(aug24, 6, 1)).toEqual([
+      { col: 0, label: "Aug" },
+      { col: 10, label: "Oct" },
+    ]);
   });
 });
 

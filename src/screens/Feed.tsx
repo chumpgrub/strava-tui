@@ -1,14 +1,17 @@
 import { Box, Text, useInput } from "ink";
 import { useCallback, useMemo } from "react";
 import { FilterPanel } from "../components/FilterPanel.js";
+import { FRAME, Frame } from "../components/Frame.js";
 import type { KeyHelp } from "../components/HelpOverlay.js";
 import { SearchBar } from "../components/SearchBar.js";
 import { WeeklySparkline } from "../components/Sparkline.js";
 import { MARKER_WIDTH, Table } from "../components/Table.js";
+import { WeeklyChart } from "../components/WeeklyChart.js";
 import type { Units } from "../config.js";
 import type { CachedGear, FeedRide } from "../db/repo.js";
-import { COLUMNS, effectiveCursor, layoutColumns, sortableColumns } from "../feed/columns.js";
+import { COLUMNS, type Layout as ColumnLayout, effectiveCursor, layoutColumns, sortableColumns } from "../feed/columns.js";
 import { applyFilters, describeFilters, isFiltered } from "../feed/filter.js";
+import { feedLayout, flatLayout } from "../feed/layout.js";
 import { isDefaultSort, nextSort, sortRides } from "../feed/sort.js";
 import { type FeedUiState, resolveIndex, resolveOffset } from "../feed/state.js";
 import { weeklyDistance } from "../feed/weekly.js";
@@ -28,9 +31,6 @@ export const FEED_KEYS: KeyHelp = [
   ["f", "filters"],
   ["Esc", "clear search"],
 ];
-
-/** Rows used by the shell around the feed: header, main padding, status bar. */
-const SHELL_ROWS = 5;
 
 export function Feed(props: {
   rides: readonly FeedRide[];
@@ -60,14 +60,24 @@ export function Feed(props: {
   const totals = useMemo(() => weeklyDistance(props.rides, now), [props.rides]); // `now`: see above
   const ids = useMemo(() => visible.map((r) => r.id), [visible]);
 
-  const layout = layoutColumns(props.size.columns - 2 /* padding */ - MARKER_WIDTH);
-  const cursor = effectiveCursor(state.cursor, layout);
-  const sortHidden = !isDefaultSort(state.sort) && !layout.columns.some((c) => c.id === state.sort.column);
-
+  const width = props.size.columns - 2; /* padding */
   const filtered = isFiltered(state.filters);
+  const isSortHidden = (l: ColumnLayout) => !isDefaultSort(state.sort) && !l.columns.some((c) => c.id === state.sort.column);
+  const extrasFor = (l: ColumnLayout) => (state.search !== "" || filtered || isSortHidden(l) ? 1 : 0) + (state.searchOpen ? 1 : 0);
+
+  // The summary line depends on which columns fit, and the width depends on
+  // whether the table is framed: lay out framed first, and again unframed for the flat step.
+  let layout = layoutColumns(width - FRAME - MARKER_WIDTH);
+  let feed = feedLayout(props.size.rows, extrasFor(layout));
+  if (feed.step === "flat") {
+    layout = layoutColumns(width - MARKER_WIDTH);
+    feed = flatLayout(props.size.rows, extrasFor(layout));
+  }
+  const framed = feed.step !== "flat";
+  const cursor = effectiveCursor(state.cursor, layout);
+  const sortHidden = isSortHidden(layout);
   const summaryLine = state.search !== "" || filtered || sortHidden;
-  const overhead = 1 /* sparkline */ + 1 /* table header */ + (summaryLine ? 1 : 0) + (state.searchOpen ? 1 : 0);
-  const height = Math.max(3, props.size.rows - SHELL_ROWS - overhead);
+  const height = feed.tableRows;
 
   const index = resolveIndex(state, ids);
   const offset = resolveOffset(state.offset, index, height, ids.length);
@@ -175,10 +185,17 @@ export function Feed(props: {
     );
   }
 
+  // One tree for every step (the frame goes bare when flat), so a step change
+  // while typing in the search box doesn't remount it.
   return (
     <Box flexDirection="column">
-      <WeeklySparkline totals={totals} units={units} />
-      {summaryLine && (
+      {framed ? (
+        <WeeklyChart totals={totals} units={units} width={width} barRows={feed.barRows} axis={feed.step === "full"} />
+      ) : (
+        <WeeklySparkline totals={totals} units={units} />
+      )}
+      <Frame title={`Rides · ${grouped(visible.length)}`} width={width} bare={!framed}>
+        {summaryLine && (
         <Text color="yellow" wrap="truncate-end">
           {summary}
           <Text dimColor>
@@ -190,7 +207,8 @@ export function Feed(props: {
       {state.searchOpen && props.isActive && (
         <SearchBar value={state.search} onChange={onSearchChange} onClose={onSearchClose} />
       )}
-      {body}
+        {body}
+      </Frame>
     </Box>
   );
 }
