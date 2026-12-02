@@ -265,9 +265,9 @@ export function RideDetail(props: {
           const ax = axisFor(chart, cursor.axis);
           const index =
             input === "h" || key.leftArrow
-              ? moveByColumns(ax, cursor.index, -1, width - GUTTER)
+              ? moveByColumns(ax, cursor.index, -1, width - FRAME - GUTTER)
               : input === "l" || key.rightArrow
-                ? moveByColumns(ax, cursor.index, 1, width - GUTTER)
+                ? moveByColumns(ax, cursor.index, 1, width - FRAME - GUTTER)
                 : input === "g"
                   ? 0
                   : input === "G"
@@ -281,7 +281,7 @@ export function RideDetail(props: {
       } else if (tab === "Charts") {
         if (!chart) return;
         const ax = axisFor(chart, cursor.axis);
-        const plotColumns = width - GUTTER;
+        const plotColumns = width - FRAME - GUTTER;
         const move = (n: number) => setCursor((c) => ({ ...c, index: moveByColumns(ax, c.index, n, plotColumns) }));
         if (input === "h" || key.leftArrow) move(-1);
         else if (input === "l" || key.rightArrow) move(1);
@@ -339,6 +339,7 @@ export function RideDetail(props: {
           height={height}
           screenColumns={props.size.columns}
           ftp={ftp}
+          zones={props.repo.getZones()?.zones}
           chart={chart}
           route={mapData.route}
         />
@@ -395,7 +396,7 @@ export function RideDetail(props: {
         );
       break;
     case "Zones":
-      body = <Zones rd={rd} width={width} zones={props.repo.getZones()?.zones} configFtp={props.config.ftp} stravaFtp={stravaFtp} />;
+      body = <Zones rd={rd} width={width} height={height} screenColumns={props.size.columns} zones={props.repo.getZones()?.zones} configFtp={props.config.ftp} stravaFtp={stravaFtp} />;
       break;
     case "Laps":
       body = (

@@ -1,4 +1,5 @@
-import { Box, Text } from "ink";
+import { Text } from "ink";
+import { FRAME, Frame } from "../../components/Frame.js";
 import { BLANK, type Cell, type Column, DataTable, fitColumns, MISSING } from "../../components/DataTable.js";
 import type { Units } from "../../config.js";
 import type { CachedEffort } from "../../db/repo.js";
@@ -29,8 +30,19 @@ export function badge(e: Pick<CachedEffort, "prRank" | "komRank">): string {
   return parts.join(" ");
 }
 
-/** Rows (above the table body) this tab uses besides the efforts. */
-export const SEGMENT_OVERHEAD = 2;
+/** Rows this tab uses besides the efforts: the frame and the table header. */
+export const SEGMENT_OVERHEAD = FRAME + 1;
+
+/** PRs as Strava counts them: efforts with a PR rank of 1 (2nd and 3rd are badged, not counted). */
+export const prCount = (efforts: readonly Pick<CachedEffort, "prRank">[]): number => efforts.filter((e) => e.prRank === 1).length;
+
+/** `3 PRs`, `1 PR`. */
+export const prLabel = (n: number): string => `${n} ${n === 1 ? "PR" : "PRs"}`;
+
+/** `Segments · 14 · 3 PRs`. */
+export function segmentsTitle(efforts: readonly Pick<CachedEffort, "prRank">[]): string {
+  return `Segments · ${efforts.length} · ${prLabel(prCount(efforts))}`;
+}
 
 export function Segments(props: {
   rd: RideDetailState;
@@ -48,7 +60,7 @@ export function Segments(props: {
 
   const indoor = isIndoor(data.ride);
   const columns = indoor ? COLUMNS : COLUMNS.filter((c) => c.id !== "power");
-  const fitted = fitColumns(columns, DROP, props.width);
+  const fitted = fitColumns(columns, DROP, props.width - FRAME);
   const opt = (v: number | null, f: (n: number) => string): Cell => (v === null ? MISSING : { text: f(v) });
   const rows = data.efforts.map((e): Record<Id, Cell> => {
     const b = badge(e);
@@ -62,14 +74,8 @@ export function Segments(props: {
       power: indoor ? opt(e.avgWatts, (w) => `${Math.round(w)} W`) : BLANK,
     };
   });
-  const prs = data.efforts.filter((e) => e.prRank === 1).length;
   return (
-    <Box flexDirection="column">
-      <Text>
-        {data.efforts.length} {data.efforts.length === 1 ? "segment" : "segments"}
-        <Text dimColor> · </Text>
-        {prs} {prs === 1 ? "PR" : "PRs"}
-      </Text>
+    <Frame title={segmentsTitle(data.efforts)} width={props.width}>
       <DataTable
         fitted={fitted}
         rows={rows}
@@ -77,6 +83,6 @@ export function Segments(props: {
         offset={props.offset}
         height={Math.max(1, props.height - SEGMENT_OVERHEAD)}
       />
-    </Box>
+    </Frame>
   );
 }

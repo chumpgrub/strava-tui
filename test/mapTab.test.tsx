@@ -4,6 +4,7 @@ import stringWidth from "string-width";
 import { describe, expect, test, vi } from "vitest";
 import { App } from "../src/app.js";
 import type { StreamSet, StreamType, StreamValues, SummaryActivity } from "../src/api/types.js";
+import { FRAME } from "../src/components/Frame.js";
 import { GUTTER } from "../src/render/chart.js";
 import type { RideDetailState } from "../src/hooks/useRideDetail.js";
 import { MARKERS, drawRoute, fitted, pan, routeFor } from "../src/render/map.js";
@@ -23,14 +24,18 @@ const BRAILLE = /[⠁-⣿]/;
 type Ui = ReturnType<typeof render>;
 const frame = (ui: Ui) => ui.lastFrame() ?? "";
 const lines = (ui: Ui) => frame(ui).split("\n");
-const legend = (ui: Ui) => lines(ui).find((l) => l.includes("×") && l.includes("start")) ?? "";
+const legend = (ui: Ui) => lines(ui).find((l) => l.includes(" start") && !l.includes("▸")) ?? "";
+/** The map frame's title line, which carries the zoom and the colour metric. */
+const title = (ui: Ui) => lines(ui).find((l) => l.includes("╭─ Map ·")) ?? "";
+/** A framed row's content, without the shell's padding column and the frame's side borders. */
+const inside = (l: string) => l.replace(/^ │/, "").replace(/│$/, "");
 const readout = (ui: Ui) => lines(ui).find((l) => l.includes("▸")) ?? "";
-/** The map's rows: between the readout and the legend. */
+/** The map's rows, inside the frame: between the readout and the legend. */
 const mapRows = (ui: Ui) => {
   const ls = lines(ui);
   const top = ls.findIndex((l) => l.includes("▸"));
-  const bottom = ls.findIndex((l) => l.includes("×") && l.includes("start"));
-  return ls.slice(top + 1, bottom);
+  const bottom = ls.findIndex((l) => l.includes(" start") && !l.includes("▸"));
+  return ls.slice(top + 1, bottom).map(inside);
 };
 
 async function press(ui: Ui, ...keys: string[]) {
@@ -108,15 +113,18 @@ describe("map tab", () => {
     expect(f).toContain(MARKERS.start);
     expect(f).toContain(MARKERS.finish);
     expect(legend(ui)).toContain("colour: none · c to change");
-    expect(legend(ui)).toContain("1×");
+    expect(title(ui)).toMatch(/^ ╭─ Map · 1× ─/);
+    expect(legend(ui)).not.toContain("×");
     // The cursor at the start, and the readout above the map.
     expect(f).toContain(MARKERS.cursor);
     expect(readout(ui)).toContain("0:00:00");
     for (const l of lines(ui)) expect(stringWidth(l)).toBeLessThanOrEqual(100);
-    // Readout, map (height − 2) and legend fill the tab exactly: 40 rows − 9 of chrome.
-    const top = lines(ui).findIndex((l) => l.includes("▸"));
-    const bottom = lines(ui).findIndex((l) => l.includes("×") && l.includes("start"));
-    expect(bottom - top).toBe(40 - 9 - 1);
+    // The frame, readout, map (height − 4) and legend fill the tab exactly: 40 rows − 9 of chrome.
+    const ls = lines(ui);
+    const top = ls.findIndex((l) => l.includes("╭─ Map"));
+    const bottom = ls.findIndex((l) => l.includes("╰"));
+    expect(bottom - top + 1).toBe(40 - 9);
+    expect(mapRows(ui)).toHaveLength(40 - 9 - FRAME - 2);
     ui.unmount();
   });
 
@@ -156,6 +164,7 @@ describe("map tab", () => {
     await open(ui);
     await press(ui, "c", "c");
     expect(legend(ui)).toMatch(/Heart rate 112 bpm █{6} 171 bpm/);
+    expect(title(ui)).toContain("Map · 1× · Heart rate");
     ui.unmount();
   });
 
@@ -165,15 +174,15 @@ describe("map tab", () => {
     await open(ui);
     const fittedMap = frame(ui);
     await press(ui, "+", "=");
-    expect(legend(ui)).toContain("4×");
+    expect(title(ui)).toContain("4×");
     // The ends are out of view at 4× around the middle.
     expect(mapRows(ui).join("\n")).not.toContain(MARKERS.finish);
     await press(ui, "-");
-    expect(legend(ui)).toContain("2×");
+    expect(title(ui)).toContain("2×");
     await press(ui, "+", "+", "L", "K");
-    expect(legend(ui)).toContain("8×");
+    expect(title(ui)).toContain("8×");
     await press(ui, "0");
-    expect(legend(ui)).toContain("1×");
+    expect(title(ui)).toContain("1×");
     expect(frame(ui)).toBe(fittedMap);
     ui.unmount();
   });
@@ -187,7 +196,7 @@ describe("map tab", () => {
     expect(frame(ui)).not.toBe(before);
     const data = buildChartData(getter(outdoorStreams), { indoor: false, units: "metric" })!;
     const ax = axisFor(data, "distance");
-    const index = [1, 1, 1, 1, 1].reduce((i, n) => moveByColumns(ax, i, n, 98 - GUTTER), 0);
+    const index = [1, 1, 1, 1, 1].reduce((i, n) => moveByColumns(ax, i, n, 98 - FRAME - GUTTER), 0);
     const expected = readoutAt(data, index, "metric").map((e) => e.value ?? "—").join(" · ");
     expect(readout(ui)).toContain(expected);
     await press(ui, "3");
@@ -201,12 +210,12 @@ describe("map tab", () => {
     sized(ui, 40);
     await open(ui);
     await press(ui, "+", "+", "+", "+");
-    expect(legend(ui)).toContain("16×");
+    expect(title(ui)).toContain("16×");
     // At the middle of the route, the cursor (at the start) is off the view.
     expect(frame(ui)).not.toContain(MARKERS.cursor);
     await press(ui, "G");
     expect(frame(ui)).toContain(MARKERS.cursor);
-    expect(legend(ui)).toContain("16×");
+    expect(title(ui)).toContain("16×");
     expect(readout(ui)).toContain("0:59:59");
     await press(ui, "g");
     expect(frame(ui)).toContain(MARKERS.cursor);
@@ -273,7 +282,7 @@ describe("map tab", () => {
   });
 
   test("a map area too small to draw has a note", () => {
-    // The screen never gives the tab fewer than 4 rows, so render the tab with 3 (one map row).
+    // The screen never gives the tab fewer than 4 rows, so render the tab with 5 (one map row inside the frame).
     const stream = getter(outdoorStreams);
     const rd = {
       data: { streamsFetchedAt: 1 } as unknown as RideDetailState["data"],
@@ -283,10 +292,10 @@ describe("map tab", () => {
     };
     const map = buildMapData(stream, { detail: null, summaryPolyline: null, indoor: false });
     const props = { rd, map, metric: null, viewport: null, cursor: 0, chart: null, units: "metric", indoor: false } as const;
-    const small = render(<RouteMap {...props} width={60} height={3} />);
+    const small = render(<RouteMap {...props} width={60} height={5} />);
     expect(small.lastFrame()).toContain("too small to show the map");
     small.unmount();
-    const ok = render(<RouteMap {...props} width={60} height={4} />);
+    const ok = render(<RouteMap {...props} width={60} height={6} />);
     expect(ok.lastFrame()).toMatch(BRAILLE);
     ok.unmount();
   });
@@ -298,16 +307,17 @@ describe("map tab", () => {
     await press(ui, "+", "+", "K", "K", "K");
     sized(ui, 30, 80);
     await tick(50);
-    expect(legend(ui)).toContain("4×");
+    expect(title(ui)).toContain("4×");
     // The same view (4×, panned north three times at the old size) drawn at the new size.
     const route = routeFor({ latlng })!;
-    const old = { columns: 98, rows: 29 };
+    // Inside the frame: 98 − 2 columns, and 40 − 9 rows less the frame, readout and legend.
+    const old = { columns: 96, rows: 27 };
     const v = [1, 2, 3].reduce((acc) => pan(acc, "north", route, old), { zoom: 4, centre: fitted(route).centre });
-    const expected = drawRoute(route, { columns: 78, rows: 30 - 9 - 2, viewport: v });
+    const expected = drawRoute(route, { columns: 76, rows: 30 - 9 - FRAME - 2, viewport: v });
     if (!expected.fits) throw new Error("expected a map");
     const want = expected.cells.map((row) => row.map((c) => c.ch).join("").trimEnd());
     expect(want.join("")).toMatch(BRAILLE);
-    expect(mapRows(ui).map((l) => l.slice(1).trimEnd())).toEqual(want);
+    expect(mapRows(ui).map((l) => l.trimEnd())).toEqual(want);
     for (const l of lines(ui)) expect(stringWidth(l)).toBeLessThanOrEqual(80);
     ui.unmount();
   });
@@ -327,13 +337,14 @@ describe("map state across tabs", () => {
     expect(readout(ui)).toMatch(/▸ 30\.\d km/);
     const at = readout(ui);
     await press(ui, "2");
-    expect(readout(ui)).toBe(at);
+    // The same readout, inside the map's frame.
+    expect(inside(readout(ui)).trim()).toBe(at.trim());
 
-    // Where the marker should be: the sample at that distance on the same map (98 × (40 − 9 − 2)).
+    // Where the marker should be: the sample at that distance on the same map (96 × (40 − 9 − 4), inside the frame).
     // 1 Hz streams: the sample is the readout's elapsed time.
     const [h, m, sec] = /· (\d+):(\d+):(\d+) ·/.exec(at)!.slice(1).map(Number) as [number, number, number];
     const index = h * 3600 + m * 60 + sec;
-    const map = drawRoute(routeFor({ latlng: long.latlng })!, { columns: 98, rows: 29, viewport: null });
+    const map = drawRoute(routeFor({ latlng: long.latlng })!, { columns: 96, rows: 27, viewport: null });
     if (!map.fits) throw new Error("expected a map");
     const cell = map.project(index)!;
     const ls = lines(ui);
@@ -355,13 +366,13 @@ describe("map state across tabs", () => {
     expect(frame(ui)).toContain("[1 Overview]");
     await press(ui, "2");
     expect(legend(ui)).toContain("Heart rate");
-    expect(legend(ui)).toContain("4×");
+    expect(title(ui)).toContain("4×");
     ui.unmount();
   });
 });
 
 describe("overview route map", () => {
-  test("a 120-column terminal shows a 40-column map beside the grid before streams load", async () => {
+  test("a 120-column terminal shows a 40-column Route frame beside Ride and Details, as tall as both, before streams load", async () => {
     const ui = render(<App services={setup({ fetch: hanging, outdoor: withPolyline })} />);
     sized(ui, 40, 120);
     await open(ui, 0, "1");
@@ -369,16 +380,21 @@ describe("overview route map", () => {
     expect(f).toContain("[1 Overview]");
     expect(f).toContain(MARKERS.start);
     expect(f).toContain(MARKERS.finish);
-    const mapLines = lines(ui).filter((l) => BRAILLE.test(l) || l.includes(MARKERS.start) || l.includes(MARKERS.finish));
-    // As tall as the grid: 10 stats, 3 to a row at 77 columns.
-    expect(mapLines).toHaveLength(4);
+    const ls = lines(ui);
+    // The frame is the last 40 columns: 1 of padding, 77 for Ride and Details and 1 apart.
+    const top = ls.findIndex((l) => l.includes("╭─ Route"));
+    expect(ls[top]!.indexOf("╭─ Route")).toBe(1 + 77 + 1);
+    expect(stringWidth(ls[top]!.slice(ls[top]!.indexOf("╭─ Route")))).toBe(40);
+    // Its top is level with Ride's, and its bottom with Details'.
+    expect(ls[top]).toContain("╭─ Ride");
+    const bottom = ls.findIndex((l, i) => i > top && l.endsWith("╯") && l.slice(1 + 77 + 1).startsWith("╰"));
+    expect(ls[bottom]!.slice(0, 1 + 77)).toMatch(/^ ╰─+╯$/);
+    expect(ls.slice(top, bottom).some((l) => l.includes("╭─ Details"))).toBe(true);
+    // The markers are inside the Route frame.
     const isMap = (ch: string) => BRAILLE.test(ch) || ch === MARKERS.start || ch === MARKERS.finish;
-    const cols = mapLines.flatMap((l) => [...l].map((ch, i) => (isMap(ch) ? stringWidth([...l].slice(0, i).join("")) : -1)).filter((i) => i >= 0));
-    // The map is the last 40 columns: 1 of padding, 77 of grid and 1 apart.
-    expect(Math.min(...cols)).toBeGreaterThanOrEqual(1 + 77 + 1);
-    expect(Math.max(...cols)).toBeLessThan(1 + 77 + 1 + 40);
-    // The grid is still there, beside it.
-    expect(mapLines.some((l) => l.includes("Distance"))).toBe(true);
+    const cols = ls.slice(top, bottom).flatMap((l) => [...l].map((ch, i) => (isMap(ch) ? stringWidth([...l].slice(0, i).join("")) : -1)).filter((i) => i >= 0));
+    expect(Math.min(...cols)).toBeGreaterThan(1 + 77 + 1);
+    expect(Math.max(...cols)).toBeLessThan(1 + 77 + 1 + 40 - 1);
     ui.unmount();
   });
 

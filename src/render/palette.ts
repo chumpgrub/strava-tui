@@ -26,3 +26,8 @@ export const FITNESS_COLORS = {
   form: "#f5a524",
   load: "#8a8f98",
 } as const;
+
+/** Zone colours, Z1 to Z5 (grey → blue → green → orange → red); zones past the fifth take the last colour. Labels carry the numbers, so colour isn't the only cue. */
+export const ZONE_COLORS = ["#8a8f98", "#4aa3df", "#30a46c", "#f5a524", "#e5484d"] as const;
+
+export const zoneColor = (i: number): string => ZONE_COLORS[Math.min(i, ZONE_COLORS.length - 1)]!;

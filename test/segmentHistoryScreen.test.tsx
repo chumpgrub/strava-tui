@@ -268,7 +268,7 @@ describe("segment history", () => {
     expect(frame(ui)).toContain("A chart needs at least two efforts");
     expect(frame(ui)).not.toContain("▲");
     await press(ui, KEY.esc);
-    expect(frame(ui)).toContain("3 segments · 1 PR");
+    expect(frame(ui)).toContain("╭─ Segments · 3 · 1 PR ");
     expect(line(ui, "Sprint Lane")).toContain("›");
     await press(ui, KEY.esc);
     expect(frame(ui)).not.toContain("[4 Segments]");
@@ -285,7 +285,7 @@ describe("segment history", () => {
     await press(ui, "3");
     expect(frame(ui)).toContain("[3 Charts]");
     await press(ui, "4");
-    expect(frame(ui)).toContain("3 segments · 1 PR");
+    expect(frame(ui)).toContain("╭─ Segments · 3 · 1 PR ");
     expect(frame(ui)).not.toContain("3 efforts");
     ui.unmount();
   });

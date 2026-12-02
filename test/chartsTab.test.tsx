@@ -3,7 +3,9 @@ import stringWidth from "string-width";
 import { describe, expect, test, vi } from "vitest";
 import { App } from "../src/app.js";
 import type { StreamSet, StreamType, StreamValues, SummaryActivity } from "../src/api/types.js";
+import { FRAME } from "../src/components/Frame.js";
 import { GUTTER } from "../src/render/chart.js";
+import { chartLayout } from "../src/screens/RideDetail/Charts.js";
 import { axisFor, buildChartData, columnOf, moveByColumns, readoutAt } from "../src/screens/RideDetail/chartData.js";
 import { KEY_BACKFILL_COMPLETE } from "../src/sync/engine.js";
 import { athlete } from "./helpers/fixtures.js";
@@ -65,7 +67,59 @@ async function openCharts(ui: Ui, index = 0) {
 
 const readout = (ui: Ui) => frame(ui).split("\n").find((l) => l.includes("▸")) ?? "";
 
+describe("chartLayout", () => {
+  test("framed when every chart gets 3 rows inside its frame; the remainder goes to the first", () => {
+    // 31 rows: 29 after the readout and axis; 4 charts of 7 (5 inside), 1 over.
+    expect(chartLayout(4, 31, 0)).toEqual({ rows: [6, 5, 5, 5], hidden: 0, framed: true });
+    expect(chartLayout(4, 22, 0)).toEqual({ rows: [3, 3, 3, 3], hidden: 0, framed: true });
+  });
+
+  test("unframed when the frames don't all fit but the charts do", () => {
+    expect(chartLayout(4, 21, 0)).toEqual({ rows: [6, 3, 3, 3], hidden: 0, framed: false });
+    expect(chartLayout(4, 18, 0)).toEqual({ rows: [3, 3, 3, 3], hidden: 0, framed: false });
+  });
+
+  test("unframed with charts hidden from the bottom when even that doesn't fit", () => {
+    // 15 rows: 13, less the note: 3 charts of 4.
+    expect(chartLayout(5, 15, 0)).toEqual({ rows: [3, 3, 3], hidden: 2, framed: false });
+    expect(chartLayout(2, 4, 0)).toEqual({ rows: [], hidden: 2, framed: false });
+  });
+
+  test("note rows come off the budget", () => {
+    expect(chartLayout(4, 22, 1).framed).toBe(false);
+  });
+});
+
 describe("charts tab", () => {
+  test("tall enough: each chart in a frame titled with its name, the axis lined up under the plots", async () => {
+    const { s } = setup({ streams: { 1: outdoorStreams } });
+    const ui = render(<App services={s} />);
+    sized(ui, 40);
+    await openCharts(ui);
+    const ls = frame(ui).split("\n");
+    for (const label of ["Elevation", "Speed", "Heart rate", "Cadence"]) {
+      expect(ls.some((l) => l.startsWith(` ╭─ ${label} `))).toBe(true);
+    }
+    // The y labels sit inside the frame's left border, and the axis's unit one column further in to match.
+    const plot = ls.find((l) => l.includes("150 bpm"))!;
+    const axis = ls.find((l) => /^\s+km 0/.test(l))!;
+    expect(plot.indexOf("│")).toBe(1);
+    expect(axis.indexOf("0")).toBe(plot.indexOf("150 bpm") + GUTTER - 1);
+    ui.unmount();
+  });
+
+  test("too short to frame them all: the same charts unframed, each with its name above", async () => {
+    const { s } = setup({ streams: { 1: outdoorStreams } });
+    const ui = render(<App services={s} />);
+    sized(ui, 9 + 19);
+    await openCharts(ui);
+    const f = frame(ui);
+    expect(f).not.toContain("╭─");
+    for (const label of ["Elevation", "Speed", "Heart rate", "Cadence"]) expect(f).toContain(`${" ".repeat(GUTTER)}${label}`);
+    expect(f).not.toContain("hidden");
+    ui.unmount();
+  });
+
   test("outdoor ride: elevation, speed, HR and cadence against distance, no power", async () => {
     const { s } = setup({ streams: { 1: outdoorStreams } });
     const ui = render(<App services={s} />);
@@ -130,7 +184,8 @@ describe("charts tab", () => {
       units: "metric",
     })!;
     const ax = axisFor(data, "distance");
-    const plotColumns = 98 - GUTTER;
+    // The plots are two columns narrower than the tab, framed or not.
+    const plotColumns = 98 - FRAME - GUTTER;
     const expected = (index: number) => readoutAt(data, index, "metric").map((e) => e.value ?? "—").join(" · ");
     const at = (moves: number[]) => moves.reduce((i, n) => moveByColumns(ax, i, n, plotColumns), 0);
 
@@ -230,8 +285,7 @@ describe("overview elevation profile", () => {
     expect(f).toContain("486 m");
     expect(f).toContain("112 m");
     expect(f).toMatch(/[⠁-⣿]/);
-    // The description still follows the profile.
-    expect(f).toContain("Windy out there.");
+    expect(f).toContain("╭─ Elevation · ↑ 512 m · 112–486 m ");
     ui.unmount();
   });
 

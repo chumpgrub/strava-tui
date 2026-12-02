@@ -1,7 +1,8 @@
-import { Box, Text } from "ink";
+import { Text } from "ink";
 import { useMemo } from "react";
 import type { DetailedActivity, StreamType, StreamValues } from "../../api/types.js";
 import { BrailleView } from "../../components/BrailleView.js";
+import { FRAME, Frame } from "../../components/Frame.js";
 import type { Units } from "../../config.js";
 import { speed } from "../../format.js";
 import type { RideDetailState } from "../../hooks/useRideDetail.js";
@@ -78,8 +79,11 @@ export function nextMetric(current: ColourMetric | null, available: readonly Col
   return i < 0 || i === available.length - 1 ? null : available[i + 1]!;
 }
 
-/** The map area: the full width, less the readout line above and the legend line below. */
-export const mapSize = (width: number, height: number): Size => ({ columns: width, rows: height - 2 });
+/** The map area: inside the frame, less the readout line above and the legend line below. */
+export const mapSize = (width: number, height: number): Size => ({ columns: width - FRAME, rows: height - FRAME - 2 });
+
+/** `Map · 4×`, with the colour metric's name when the route is coloured: `Map · 4× · Heart rate`. */
+export const mapTitle = (zoom: number, metric: ColourMetric | null): string => `Map · ${zoom}×${metric ? ` · ${METRIC_LABELS[metric]}` : ""}`;
 
 function formatValue(metric: ColourMetric, v: number, units: Units): string {
   switch (metric) {
@@ -120,7 +124,6 @@ function streamsNote(rd: RideDetailState): React.ReactNode {
 function Legend(props: {
   rd: RideDetailState;
   route: Route;
-  zoom: number;
   colouring: Colouring | null;
   metrics: readonly ColourMetric[];
   loop: boolean;
@@ -162,8 +165,6 @@ function Legend(props: {
           {MARKERS.start} start {MARKERS.finish} finish
         </Text>
       )}
-      <Sep />
-      <Text bold>{props.zoom}×</Text>
       <Sep />
       {colour}
     </Text>
@@ -208,18 +209,17 @@ export function RouteMap(props: {
   const loop = drawing.cells.some((row) => row.some((c) => c.ch === MARKERS.loop));
 
   return (
-    <Box flexDirection="column">
+    <Frame title={mapTitle(props.viewport?.zoom ?? 1, colouring?.metric ?? null)} width={width}>
       {props.chart ? <Readout chart={props.chart} cursor={props.cursor} units={props.units} /> : <Text> </Text>}
       <BrailleView cells={drawing.cells} mark={at ? { ...at, ch: MARKERS.cursor } : null} />
       <Legend
         rd={rd}
         route={route}
-        zoom={props.viewport?.zoom ?? 1}
         colouring={colouring}
         metrics={map.metrics}
         loop={loop}
         units={props.units}
       />
-    </Box>
+    </Frame>
   );
 }

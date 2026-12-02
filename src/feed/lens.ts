@@ -164,6 +164,8 @@ export interface Tile {
   label: string;
   /** True for Strava's own figures (indoor power and energy). */
   strava?: boolean;
+  /** Unavailable (`—`) or still loading (`…`): shown dimmed. */
+  muted?: boolean;
 }
 
 /**

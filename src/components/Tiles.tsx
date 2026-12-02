@@ -23,16 +23,16 @@ export function tileWidths(tiles: readonly Tile[], inner: number): number[] {
  * a frame titled with the lens's name. Strava's figures carry a `*`, and the
  * title then ends in `· *Strava`.
  */
-export function Tiles(props: { tiles: readonly Tile[]; title: string; width: number }) {
-  const inner = Math.max(4, props.width - FRAME);
+export function Tiles(props: { tiles: readonly Tile[]; title: string; width: number; bare?: boolean }) {
+  const inner = Math.max(4, props.width - (props.bare ? 0 : FRAME));
   const widths = tileWidths(props.tiles, inner);
   const strava = props.tiles.some((t) => t.strava);
   return (
-    <Frame title={strava ? `${props.title} · ${STRAVA_MARK}Strava` : props.title} width={props.width}>
+    <Frame title={strava ? `${props.title} · ${STRAVA_MARK}Strava` : props.title} width={props.width} bare={props.bare}>
       <Box>
         {props.tiles.map((t, i) => (
           <Box key={t.label} flexDirection="column" width={widths[i]} flexShrink={0} paddingLeft={1}>
-            <Text bold wrap="truncate-end">
+            <Text bold={!t.muted} dimColor={t.muted} wrap="truncate-end">
               {t.value}
               {t.strava ? <Text dimColor>{STRAVA_MARK}</Text> : null}
             </Text>

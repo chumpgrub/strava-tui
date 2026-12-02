@@ -1,5 +1,6 @@
 import { Box, Text } from "ink";
 import { distanceSplits, type Split } from "../../analysis/splits.js";
+import { FRAME, Frame } from "../../components/Frame.js";
 import { BLANK, type Cell, type Column, DataTable, fitColumns, MISSING } from "../../components/DataTable.js";
 import type { Units } from "../../config.js";
 import type { CachedLap } from "../../db/repo.js";
@@ -31,8 +32,8 @@ const SPLIT_COLUMNS: Column<SplitId>[] = [
   { id: "hr", title: "HR", width: 4, align: "right" },
 ];
 
-/** Rows (above the table body) this tab uses besides the table rows. */
-export const LAPS_OVERHEAD = 2;
+/** Rows this tab uses besides the table rows: the frame and the table header. */
+export const LAPS_OVERHEAD = FRAME + 1;
 
 export const splitUnitM = (units: Units) => (units === "imperial" ? 1609.344 : 1000);
 
@@ -93,59 +94,62 @@ export function Laps(props: {
 }) {
   const { data, loading, status } = props.rd;
   if (!data) return null;
-  const title =
-    props.view === "laps" ? "Laps" : `Splits (${distanceUnit(props.units)})`;
-  const header = (
-    <Text>
-      <Text bold>{title}</Text>
-      <Text dimColor>
-        {"  "}
-        <Text color="cyan">s</Text> {props.view === "laps" ? "shows splits" : "shows laps"}
-      </Text>
-    </Text>
-  );
+  const name = props.view === "laps" ? "Laps" : `Splits (${distanceUnit(props.units)})`;
+  const hint = props.view === "laps" ? "s splits" : "s laps";
+  const count = props.view === "laps" ? data.laps.length : props.splits.length;
+  const inner = props.width - FRAME;
   const bodyHeight = Math.max(1, props.height - LAPS_OVERHEAD);
+
+  // While the data loads, or when it fails, the spinner or reason shows unframed under the view's name.
+  const wait = props.view === "laps" ? pending(data.detail !== null, loading, status.error) : pending(data.streamsFetchedAt !== null, loading, status.error);
+  if (wait) {
+    return (
+      <Box flexDirection="column">
+        <Text>
+          <Text bold>{name}</Text>
+          <Text dimColor>
+            {"  "}
+            <Text color="cyan">s</Text> {props.view === "laps" ? "shows splits" : "shows laps"}
+          </Text>
+        </Text>
+        {wait}
+      </Box>
+    );
+  }
 
   let body: React.ReactNode;
   if (props.view === "laps") {
-    body = pending(data.detail !== null, loading, status.error);
-    if (!body) {
-      const indoor = isIndoor(data.ride);
-      const cols = indoor ? LAP_COLUMNS : LAP_COLUMNS.filter((c) => c.id !== "power");
-      body =
-        data.laps.length === 0 ? (
-          <Text dimColor>No laps recorded.</Text>
-        ) : (
-          <DataTable
-            fitted={fitColumns(cols, [], props.width, 0)}
-            rows={lapRows(data.laps, props.units, indoor)}
-            selectedIndex={props.selectedIndex}
-            offset={props.offset}
-            height={bodyHeight}
-          />
-        );
-    }
+    const indoor = isIndoor(data.ride);
+    const cols = indoor ? LAP_COLUMNS : LAP_COLUMNS.filter((c) => c.id !== "power");
+    body =
+      data.laps.length === 0 ? (
+        <Text dimColor>No laps recorded.</Text>
+      ) : (
+        <DataTable
+          fitted={fitColumns(cols, [], inner, 0)}
+          rows={lapRows(data.laps, props.units, indoor)}
+          selectedIndex={props.selectedIndex}
+          offset={props.offset}
+          height={bodyHeight}
+        />
+      );
   } else {
-    body = pending(data.streamsFetchedAt !== null, loading, status.error);
-    if (!body) {
-      body =
-        props.splits.length === 0 ? (
-          <Text dimColor>No splits are available for this ride (it has no distance data).</Text>
-        ) : (
-          <DataTable
-            fitted={fitColumns(SPLIT_COLUMNS, [], props.width, 0)}
-            rows={splitRows(props.splits, props.units)}
-            selectedIndex={props.selectedIndex}
-            offset={props.offset}
-            height={bodyHeight}
-          />
-        );
-    }
+    body =
+      props.splits.length === 0 ? (
+        <Text dimColor>No splits are available for this ride (it has no distance data).</Text>
+      ) : (
+        <DataTable
+          fitted={fitColumns(SPLIT_COLUMNS, [], inner, 0)}
+          rows={splitRows(props.splits, props.units)}
+          selectedIndex={props.selectedIndex}
+          offset={props.offset}
+          height={bodyHeight}
+        />
+      );
   }
   return (
-    <Box flexDirection="column">
-      {header}
+    <Frame title={`${name} · ${count} · ${hint}`} width={props.width}>
       {body}
-    </Box>
+    </Frame>
   );
 }
