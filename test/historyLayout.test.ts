@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { panelLayout } from "../src/screens/RideDetail/SegmentHistory.js";
+import { historyLayout, panelLayout } from "../src/screens/RideDetail/SegmentHistory.js";
 
 describe("panelLayout", () => {
   test("a third of the width, 24 to 40 columns, with 50 left beside it", () => {
@@ -27,5 +27,34 @@ describe("panelLayout", () => {
     expect(panelLayout(96, 14)).toMatchObject({ columns: 32, profileRows: 0, mapRows: 10 });
     expect(panelLayout(96, 10)).toMatchObject({ columns: 32, profileRows: 0, mapRows: 6 });
     expect(panelLayout(96, 9)).toEqual({ columns: 0, left: 96, profileRows: 0, mapRows: 0 });
+  });
+});
+
+describe("historyLayout", () => {
+  // The heights are the history's less the Efforts border (`height − FRAME`).
+  test("both blank lines when the chart still gets its full 8 rows", () => {
+    expect(historyLayout(28, 3)).toEqual({ chartRows: 8, note: false, tableRows: 14, topGap: true, chartGap: true });
+    expect(historyLayout(17, 3)).toEqual({ chartRows: 8, note: false, tableRows: 3, topGap: true, chartGap: true });
+  });
+
+  test("the chart's blank line goes first, then the top one, before the chart loses a row", () => {
+    expect(historyLayout(16, 3)).toEqual({ chartRows: 8, note: false, tableRows: 3, topGap: true, chartGap: false });
+    expect(historyLayout(15, 3)).toEqual({ chartRows: 8, note: false, tableRows: 3, topGap: false, chartGap: false });
+    expect(historyLayout(14, 3)).toEqual({ chartRows: 7, note: false, tableRows: 3, topGap: false, chartGap: false });
+  });
+
+  test("at 80×24 (history height 15): no blank lines, and the chart's 6 rows as before", () => {
+    expect(historyLayout(13, 3)).toEqual({ chartRows: 6, note: false, tableRows: 3, topGap: false, chartGap: false });
+  });
+
+  test("too short for the chart: no blank lines, and the table takes the rows", () => {
+    expect(historyLayout(9, 3)).toEqual({ chartRows: 0, note: false, tableRows: 6, topGap: false, chartGap: false });
+  });
+
+  test("without a chart: never the chart's blank line, and the top one only while the table keeps 3 rows", () => {
+    expect(historyLayout(28, 1)).toEqual({ chartRows: 0, note: true, tableRows: 23, topGap: true, chartGap: false });
+    expect(historyLayout(8, 1)).toEqual({ chartRows: 0, note: true, tableRows: 3, topGap: true, chartGap: false });
+    expect(historyLayout(7, 1)).toEqual({ chartRows: 0, note: true, tableRows: 3, topGap: false, chartGap: false });
+    expect(historyLayout(28, 0)).toMatchObject({ topGap: true, chartGap: false });
   });
 });

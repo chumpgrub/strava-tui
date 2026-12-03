@@ -28,6 +28,8 @@ Below the summary line, when the terminal is wide enough, a segment panel SHALL 
 
 The chart and the table SHALL be drawn together inside a rounded border titled `Efforts`, with the title set into the border's top edge. The border lines and the title SHALL be dimmed. The selected row's highlight SHALL stay inside the border.
 
+**Spacing.** When there's room, one blank line SHALL separate the summary line from the `Efforts` frame and the segment panel beside it, and one blank line inside the `Efforts` frame SHALL separate the chart's date axis row from the table's header row. The blank line inside the frame SHALL be shown only when the chart is drawn, not under the note that a chart needs at least two efforts. When there is a chart, a blank line SHALL be shown only when, with it, the chart keeps its full height of 8 rows (the `★` row and 7 bar rows, above the axis row); as the height shrinks, the blank line between the chart and the table SHALL go first, then the blank line above the frames, and only then SHALL the chart lose rows. When there is no chart, the blank line above the frames SHALL be shown only when the table still gets at least 3 rows with it.
+
 The table SHALL have these columns: a marker, date, ride name, elapsed time, average heart rate, average power (indoor rides only; blank for outdoor rides), and the effort's PR/KOM badge as on the Segments tab. The fastest effort SHALL be marked with `★` in the marker column, so it is shown without relying on colour; when several efforts share the fastest time, the earliest is marked. A ride with several efforts on the segment SHALL have a row for each. An effort without an elapsed time SHALL show `—` and SHALL NOT be the fastest. The table SHALL fit its width by truncating the ride name with `…` and dropping average power, then average HR, when needed, and SHALL scroll to keep the selected row visible. `j`/`↓`, `k`/`↑`, `g` and `G` SHALL move the selection.
 
 #### Scenario: Efforts listed newest first
@@ -54,6 +56,26 @@ The table SHALL have these columns: a marker, date, ride name, elapsed time, ave
 - **WHEN** the history is open in a terminal 100 columns wide
 - **THEN** the segment panel is on the right, with the `Elevation` frame above the `Map` frame, and the `Efforts` frame is on its left, narrower than without the panel
 
+#### Scenario: Space above the frames and below the chart
+- **WHEN** the history of a segment with three timed efforts is open in a 120×40 terminal
+- **THEN** a blank line separates the summary line from the tops of the `Efforts`, `Elevation` and `Map` frames, which are level, and a blank line inside the `Efforts` frame separates the chart's date axis from the table's header row
+
+#### Scenario: No space on a short terminal
+- **WHEN** the same history is open in an 80×24 terminal
+- **THEN** the `Efforts` frame starts directly under the summary line, the table's header row is directly under the chart's date axis, and the chart is as tall as before
+
+#### Scenario: Space between the chart and the table goes first
+- **WHEN** the history is open with a chart, and the screen is one row shorter than the chart at its full height and both blank lines need
+- **THEN** the blank line above the frames is shown, the table's header row is directly under the chart's date axis, and the chart keeps its full height
+
+#### Scenario: Space above the frames goes before the chart shrinks
+- **WHEN** the history is open with a chart, and the screen is one row shorter than the chart at its full height and the blank line above the frames need
+- **THEN** neither blank line is shown, and the chart keeps its full height
+
+#### Scenario: No space under the note
+- **WHEN** the athlete has ridden the segment once and the history is open in a 120×40 terminal
+- **THEN** a blank line separates the summary line from the `Efforts` frame, and the table's header row is directly under the note that a chart needs at least two efforts
+
 ### Requirement: History chart
 The chart SHALL show one vertical bar per effort that has an elapsed time, drawn with block characters, in the order the efforts were ridden, oldest on the left. Bars SHALL be evenly spaced with a blank column between neighbours, whatever the time between the efforts. Efforts without an elapsed time SHALL be left out of the chart.
 
@@ -67,7 +89,7 @@ The chart SHALL show one vertical bar per effort that has an elapsed time, drawn
 
 **Window.** When there are more bars than fit in the chart's width, the chart SHALL show the bars that fit and scroll to keep the selected effort's bar in view. It SHALL scroll only when the selection moves out of view, by as little as needed, as the table does. When the history opens, the selected effort's bar SHALL be in view. When the selected effort has no elapsed time, the window SHALL stay where it was.
 
-With fewer than two efforts that have an elapsed time, there SHALL be no chart, and a muted note SHALL say that a chart needs at least two efforts. When the screen is too short for both the chart and at least three table rows, the chart SHALL be left out before the table is cut.
+With fewer than two efforts that have an elapsed time, there SHALL be no chart, and a muted note SHALL say that a chart needs at least two efforts. When the screen is too short for the chart at its full height, the blank lines described under **Spacing** in "History contents" SHALL be left out before the chart loses rows. When the screen is too short for both the chart and at least three table rows, the chart SHALL be left out before the table is cut.
 
 #### Scenario: Bars in the order ridden
 - **WHEN** the cache holds efforts on "Col de Test" from 3 June (4:50), 1 September (4:32) and 20 November 2026 (5:10)
@@ -124,7 +146,7 @@ The segment panel SHALL show the segment's elevation profile at the top and, bel
 
 **Missing data.** When no effort on the segment has altitude and distance data, a muted note SHALL say the segment has no elevation data, in place of the profile. When the selected ride has no GPS route, a muted note SHALL say so in place of the map. When the selected ride's streams aren't cached, or the effort's start and end indices are missing or don't fit the ride's streams, a muted note SHALL say the segment can't be shown for this ride, in place of the map. Each part SHALL be shown when its own data is present, whatever the other has. When streams are saved while the history is open, the panel SHALL update without a key press: the map when they are the selected ride's, and the profile when they give an effort with more samples per metre.
 
-**Fitting.** The panel SHALL be shown only when the terminal leaves the chart and table at least 50 columns beside it, and SHALL be left out before the chart or the table is narrowed further. It SHALL take the rows below the summary line, so it never takes rows from the table. When those rows, less the borders, are too few for both the profile and the map, the profile SHALL be left out first, then the whole panel. The panel SHALL be shown whether or not the chart is, including when the segment has a single effort.
+**Fitting.** The panel SHALL be shown only when the terminal leaves the chart and table at least 50 columns beside it, and SHALL be left out before the chart or the table is narrowed further. It SHALL take the rows below the summary line, and below the blank line under it when that is shown, so its top is level with the `Efforts` frame's and it never takes rows from the table. When those rows, less the borders, are too few for both the profile and the map, the profile SHALL be left out first, then the whole panel. The panel SHALL be shown whether or not the chart is, including when the segment has a single effort.
 
 #### Scenario: Segment highlighted in its surroundings
 - **WHEN** the user opens the history of "Col de Test" from "Hilly Loop", and the segment is a 1.5 km stretch in the middle of the ride

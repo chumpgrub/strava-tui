@@ -32,18 +32,48 @@ export interface HistoryLayout {
   note: boolean;
   /** Effort rows the table shows. */
   tableRows: number;
+  /** A blank line between the summary and the frames below it. */
+  topGap: boolean;
+  /** A blank line between the chart's axis row and the table's header row. */
+  chartGap: boolean;
 }
 
-/**
- * Split `height` between the chart and the table: the chart gets up to 8 rows
- * (the `★` row and up to 7 bar rows) and is left out when it would leave fewer than three table rows.
- */
-export function historyLayout(height: number, timed: number): HistoryLayout {
+type Split = Omit<HistoryLayout, "topGap" | "chartGap">;
+
+/** The split without blank lines: the chart gets up to 8 rows, and is left out when it would leave fewer than three table rows. */
+function split(height: number, timed: number): Split {
   const avail = height - FIXED_ROWS;
   if (timed < 2) return { chartRows: 0, note: true, tableRows: Math.max(1, avail - 1) };
   const chartRows = Math.min(MAX_CHART_ROWS, avail - 1 - MIN_TABLE_ROWS);
   if (chartRows < MIN_CHART_ROWS) return { chartRows: 0, note: false, tableRows: Math.max(1, avail) };
   return { chartRows, note: false, tableRows: avail - chartRows - 1 };
+}
+
+/** Spacings tried in order: both blank lines, then only the one above the frames. */
+const SPACINGS = [
+  { topGap: true, chartGap: true },
+  { topGap: true, chartGap: false },
+];
+
+/**
+ * Split `height` between the chart and the table: the chart gets up to 8 rows
+ * (the `★` row and up to 7 bar rows) and is left out when it would leave fewer
+ * than three table rows. A blank line above the frames, and one between the
+ * chart and the table, are added only while the chart keeps its full 8 rows
+ * (the chart's goes first); without a chart, the top one only while the table
+ * keeps three rows.
+ */
+export function historyLayout(height: number, timed: number): HistoryLayout {
+  if (timed < 2) {
+    const gapped = split(height - 1, timed);
+    if (gapped.tableRows >= MIN_TABLE_ROWS) return { ...gapped, topGap: true, chartGap: false };
+    return { ...split(height, timed), topGap: false, chartGap: false };
+  }
+  for (const s of SPACINGS) {
+    const gapped = split(height - Number(s.topGap) - Number(s.chartGap), timed);
+    if (gapped.chartRows === MAX_CHART_ROWS) return { ...gapped, ...s };
+  }
+  return { ...split(height, timed), topGap: false, chartGap: false };
 }
 
 /** Rows above the panel: the header and the summary line. */
@@ -241,7 +271,8 @@ export function SegmentHistory(props: {
   const { history: h, units } = props;
   const layout = historyLayout(props.height - FRAME, h.timed);
   const selected = h.rows[props.selectedIndex];
-  const panel = panelLayout(props.width, props.height);
+  // The panel starts below the blank line above the frames, level with the `Efforts` frame.
+  const panel = panelLayout(props.width, props.height - (layout.topGap ? 1 : 0));
   const inner = panel.left - FRAME;
   const plotColumns = inner - GUTTER;
 
@@ -345,11 +376,13 @@ export function SegmentHistory(props: {
           </Text>
         ) : null}
       </Text>
-      <Box>
+      <Box marginTop={layout.topGap ? 1 : 0}>
         <Frame title="Efforts" width={panel.left}>
           <Box flexDirection="column" width={inner}>
             {chart}
-            <DataTable fitted={fitted} rows={rows} selectedIndex={props.selectedIndex} offset={props.offset} height={layout.tableRows} />
+            <Box marginTop={layout.chartGap ? 1 : 0}>
+              <DataTable fitted={fitted} rows={rows} selectedIndex={props.selectedIndex} offset={props.offset} height={layout.tableRows} />
+            </Box>
           </Box>
         </Frame>
         {panel.columns > 0 ? (

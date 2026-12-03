@@ -23,7 +23,10 @@ const frame = (ui: ReturnType<typeof render>) => ui.lastFrame() ?? "";
 /** The first line containing `text`, skipping the ride's own header (its title, then the date line, above the tab bar). */
 const line = (ui: ReturnType<typeof render>, text: string) => {
   const lines = frame(ui).split("\n");
-  const title = lines.findIndex((l) => l.includes("1 Overview")) - 2;
+  // A blank line may sit between the date line and the tab bar, depending on the terminal's height.
+  let date = lines.findIndex((l) => l.includes("1 Overview")) - 1;
+  if (lines[date]!.trim() === "") date -= 1;
+  const title = date - 1;
   return lines.find((l, i) => i !== title && l.includes(text)) ?? "";
 };
 
@@ -132,20 +135,20 @@ const TRACKED: Extra[] = [
   },
 ];
 
-/** The profile's rows: the three lines after the summary (the profile always has at least three). */
+/** The profile's rows: the three lines under the `Elevation` frame's top edge (the profile always has at least three). */
 function profileRows(ui: ReturnType<typeof render>): string {
   const lines = frame(ui).split("\n");
-  const at = lines.findIndex((l) => /efforts? ·/.test(l));
+  const at = lines.findIndex((l) => l.includes("╭─ Elevation"));
   return lines
     .slice(at + 1, at + 4)
     .map((l) => (l.match(/[\u2801-\u28FF]|[+-]?\d+ m/g) ?? []).join(""))
     .join("\n");
 }
-/** The map's drawing: braille and markers below the profile's first three rows. */
+/** The map's drawing: braille and markers below the `Map` frame's top edge. */
 function mapDrawing(ui: ReturnType<typeof render>): string {
   const lines = frame(ui).split("\n");
-  const at = lines.findIndex((l) => /efforts? ·/.test(l));
-  return (lines.slice(at + 6).join("\n").match(/[\u2801-\u28FF▶■◆]/g) ?? []).join("");
+  const at = lines.findIndex((l) => l.includes("╭─ Map"));
+  return (lines.slice(at + 1).join("\n").match(/[\u2801-\u28FF▶■◆]/g) ?? []).join("");
 }
 
 /** The braille dots and map markers on screen, in order: the panel's drawing (the chart has none). */
@@ -373,6 +376,97 @@ describe("segment history", () => {
     expect(after.bars).toEqual(c.bars);
     expect(markerCol(after.axis)).toBe(cols[5]!.mid);
     ui.unmount();
+  });
+
+  describe("spacing", () => {
+    /** The screen's lines, and the summary line's index. */
+    const lines = (ui: ReturnType<typeof render>) => {
+      const ls = frame(ui).split("\n");
+      return { ls, summary: ls.findIndex((l) => /efforts? ·/.test(l)) };
+    };
+    /** The line under the chart's axis row. */
+    const underAxis = (ui: ReturnType<typeof render>) => {
+      const { ls } = lines(ui);
+      return ls[ls.indexOf(chartLines(ui).axis) + 1]!;
+    };
+    /** The `Efforts` frame's part of a line: up to and including its right border. */
+    const effortsPart = (l: string) => l.slice(0, l.indexOf("│", 2) + 1);
+
+    test("at 120×40: a blank line above the level frames, and one between the axis and the table", async () => {
+      const { s } = setup({ extra: TRACKED });
+      const ui = render(<App services={s} />);
+      resize(ui, 40, 120);
+      await openSegments(ui);
+      await press(ui, KEY.enter);
+      const { ls, summary } = lines(ui);
+      expect(ls[summary + 1]!.trim()).toBe("");
+      expect(ls[summary + 2]).toContain("╭─ Efforts");
+      expect(ls[summary + 2]).toContain("╭─ Elevation");
+      expect(frame(ui)).toContain("╭─ Map");
+      // The chart at its full height: 7 bar rows.
+      expect(chartLines(ui).bars).toHaveLength(7);
+      expect(effortsPart(underAxis(ui))).toMatch(/^ │\s+│$/);
+      const { ls: after } = lines(ui);
+      expect(after[after.indexOf(underAxis(ui)) + 1]).toMatch(/│\s+Date\s+Ride/);
+      ui.unmount();
+    });
+
+    test("at 27 rows: only the blank line above the frames, with the chart at its full height", async () => {
+      const { s } = setup({ extra: TRACKED });
+      const ui = render(<App services={s} />);
+      resize(ui, 27, 120);
+      await openSegments(ui);
+      await press(ui, KEY.enter);
+      const { ls, summary } = lines(ui);
+      expect(ls[summary + 1]!.trim()).toBe("");
+      expect(ls[summary + 2]).toContain("╭─ Efforts");
+      expect(ls[summary + 2]).toContain("╭─ Elevation");
+      expect(chartLines(ui).bars).toHaveLength(7);
+      expect(underAxis(ui)).toMatch(/│\s+Date\s+Ride/);
+      ui.unmount();
+    });
+
+    test("at 80×24: no blank lines, and the chart as tall as before", async () => {
+      const { s } = setup({ extra: TRACKED });
+      const ui = render(<App services={s} />);
+      resize(ui, 24, 80);
+      await openSegments(ui);
+      await press(ui, KEY.enter);
+      const { ls, summary } = lines(ui);
+      expect(ls[summary + 1]).toContain("╭─ Efforts");
+      expect(ls[summary + 1]).toContain("╭─ Elevation");
+      expect(chartLines(ui).bars).toHaveLength(5);
+      expect(underAxis(ui)).toMatch(/│\s+Date\s+Ride/);
+      ui.unmount();
+    });
+
+    test("a single effort at 120×40: the blank line above the frames, none under the note", async () => {
+      const { s } = setup({ extra: TRACKED });
+      const ui = render(<App services={s} />);
+      resize(ui, 40, 120);
+      await openSegments(ui);
+      await press(ui, "j", KEY.enter);
+      const { ls, summary } = lines(ui);
+      expect(ls[summary + 1]!.trim()).toBe("");
+      expect(ls[summary + 2]).toContain("╭─ Efforts");
+      expect(ls[summary + 3]).toContain("A chart needs at least two efforts");
+      expect(ls[summary + 4]).toMatch(/│\s+Date\s+Ride/);
+      ui.unmount();
+    });
+
+    test("G and g keep the selected row in view with the blank lines shown", async () => {
+      const { s } = setup({ extra: many(80) });
+      const ui = render(<App services={s} />);
+      resize(ui, 40, 120);
+      await openSegments(ui);
+      await press(ui, KEY.enter);
+      expect(lines(ui).ls[lines(ui).summary + 1]!.trim()).toBe("");
+      await press(ui, "G");
+      expect(line(ui, "Climb 0 ")).toContain("›");
+      await press(ui, "g");
+      expect(line(ui, "Hilly Loop")).toContain("›");
+      ui.unmount();
+    });
   });
 
   describe("segment panel", () => {
