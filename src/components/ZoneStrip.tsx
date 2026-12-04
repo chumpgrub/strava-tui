@@ -38,6 +38,8 @@ export function zoneShares(seconds: readonly number[]): string[] {
 
 /** Rows the strip takes: the bar and the label row. */
 export const ZONE_STRIP_ROWS = 2;
+/** The blank line above the strip, when there's room for it. */
+export const ZONE_STRIP_GAP = 1;
 
 /** Time in zones as one bar split by zone, each in its colour, with each zone's share below. */
 export function ZoneStrip(props: { seconds: readonly number[]; width: number }) {

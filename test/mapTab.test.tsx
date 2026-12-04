@@ -119,12 +119,12 @@ describe("map tab", () => {
     expect(f).toContain(MARKERS.cursor);
     expect(readout(ui)).toContain("0:00:00");
     for (const l of lines(ui)) expect(stringWidth(l)).toBeLessThanOrEqual(100);
-    // The frame, readout, map (height − 4) and legend fill the tab exactly: 40 rows − 9 of chrome.
+    // The frame, readout, map (height − 4) and legend fill the tab exactly: 40 rows − 10 of chrome (from 30 rows, a blank line above the tab bar).
     const ls = lines(ui);
     const top = ls.findIndex((l) => l.includes("╭─ Map"));
     const bottom = ls.findIndex((l) => l.includes("╰"));
-    expect(bottom - top + 1).toBe(40 - 9);
-    expect(mapRows(ui)).toHaveLength(40 - 9 - FRAME - 2);
+    expect(bottom - top + 1).toBe(40 - 10);
+    expect(mapRows(ui)).toHaveLength(40 - 10 - FRAME - 2);
     ui.unmount();
   });
 
@@ -310,10 +310,10 @@ describe("map tab", () => {
     expect(title(ui)).toContain("4×");
     // The same view (4×, panned north three times at the old size) drawn at the new size.
     const route = routeFor({ latlng })!;
-    // Inside the frame: 98 − 2 columns, and 40 − 9 rows less the frame, readout and legend.
-    const old = { columns: 96, rows: 27 };
+    // Inside the frame: 98 − 2 columns, and 40 − 10 rows less the frame, readout and legend.
+    const old = { columns: 96, rows: 26 };
     const v = [1, 2, 3].reduce((acc) => pan(acc, "north", route, old), { zoom: 4, centre: fitted(route).centre });
-    const expected = drawRoute(route, { columns: 76, rows: 30 - 9 - FRAME - 2, viewport: v });
+    const expected = drawRoute(route, { columns: 76, rows: 30 - 10 - FRAME - 2, viewport: v });
     if (!expected.fits) throw new Error("expected a map");
     const want = expected.cells.map((row) => row.map((c) => c.ch).join("").trimEnd());
     expect(want.join("")).toMatch(BRAILLE);

@@ -53,6 +53,11 @@ export const stravaActivityUrl = (id: number) => `https://www.strava.com/activit
 
 /** Rows used by the shell around the screen (header, padding, status bar) plus this screen's header and tab bar. */
 const CHROME_ROWS = 5 + 4;
+/**
+ * From this many terminal rows, a blank line sets the tab bar apart from the header. Below it the
+ * row goes to the tab, so short terminals (80×24) keep the same layout as without the spacing.
+ */
+export const TAB_SPACING_MIN_ROWS = 30;
 
 type TableKey = "segments" | "laps" | "splits";
 
@@ -119,7 +124,8 @@ export function RideDetail(props: {
 
   const width = Math.max(20, props.size.columns - 2);
   // The export message takes a row from the tab body while it's shown.
-  const height = Math.max(4, props.size.rows - CHROME_ROWS - (exportMessage ? 1 : 0));
+  const tabSpacing = props.size.rows >= TAB_SPACING_MIN_ROWS;
+  const height = Math.max(4, props.size.rows - CHROME_ROWS - (tabSpacing ? 1 : 0) - (exportMessage ? 1 : 0));
   const { data, stream } = rd;
   const summary = data?.ride;
   const indoor = summary ? isIndoor(summary) : false;
@@ -422,7 +428,9 @@ export function RideDetail(props: {
         {rideDate(ride.startDateLocal, props.now)} {time} · {sportLabel(ride)} · {bike}
         {device ? <Text dimColor> · {device}</Text> : null}
       </Text>
-      <TabBar active={tab} />
+      <Box marginTop={tabSpacing ? 1 : 0}>
+        <TabBar active={tab} />
+      </Box>
       {exportMessage ? (
         <Text wrap="truncate-end" color={exportMessage.kind === "ok" ? "green" : "yellow"}>
           {exportMessage.text}

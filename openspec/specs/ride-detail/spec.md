@@ -22,7 +22,7 @@ The ride detail screen SHALL show a header with the ride's name, local date and 
 - **THEN** the header shows `indoor (VirtualRide)` and no 🏠 or 🚴 icon
 
 ### Requirement: Tabs and keys
-The screen SHALL show a tab bar with six tabs in this order: Overview, Map, Charts, Segments, Zones, Laps. The active tab SHALL be highlighted and also marked in a way that does not rely on colour. The screen SHALL support these keys:
+The screen SHALL show a tab bar with six tabs in this order: Overview, Map, Charts, Segments, Zones, Laps. The active tab SHALL be highlighted and also marked in a way that does not rely on colour. The tab bar SHALL be separated from the tab's content below it by one blank line. When the terminal is at least 30 rows tall, the tab bar SHALL also be separated from the header above it by one blank line, so it reads as navigation rather than as part of the header; in a shorter terminal that row SHALL go to the tab instead. The screen SHALL support these keys:
 
 | Key | Action |
 |---|---|
@@ -86,6 +86,14 @@ A ride SHALL always open on the Overview tab, with the chart cursor at the start
 - **WHEN** the segment history is open on the Segments tab and the user presses `Esc`
 - **THEN** the Segments table is shown again, and a second `Esc` returns to the feed
 
+#### Scenario: Tab bar set apart
+- **WHEN** the user opens a ride in a terminal 30 or more rows tall
+- **THEN** there is one blank line between the header's date line and the tab bar, and one blank line between the tab bar and the Overview's first frame
+
+#### Scenario: No extra spacing in a short terminal
+- **WHEN** the user opens a ride in an 80×24 terminal
+- **THEN** the tab bar is directly under the header's date line, with one blank line between it and the Overview's first frame
+
 ### Requirement: Detail loading and error states
 While a ride's detail or streams are being fetched, every tab that needs them SHALL show a loading indicator, and the Overview SHALL show every stat that the cached summary provides. When a fetch fails, the affected tabs SHALL show a short reason (offline, rate-limited until a given time, not signed in, or a server error) and that `r` retries. When Strava reports that the ride no longer exists, the screen SHALL say the ride was deleted on Strava, the ride SHALL be removed from the cache, and `Esc` SHALL return to the feed. Cached detail SHALL be shown without waiting for a background refresh.
 
@@ -114,17 +122,17 @@ The Overview tab SHALL show the ride's stats as a set of framed regions, each a 
 
 **Ride tiles.** A frame titled `Ride` SHALL show the headline stats as tiles, each a bold value above a muted label: distance, moving time, elevation gain, average speed and relative effort. For indoor rides (sport type `VirtualRide` or the trainer flag set), the tiles SHALL be distance, moving time, elevation gain, normalized power, intensity factor and TSS, as defined in `ride-metrics`, with TSS labelled as an estimate.
 
-**Details.** Below the tiles, a frame titled `Details` SHALL show every other stat as label/value pairs in as many columns as fit: elapsed time, stopped time (elapsed time minus moving time), max speed, average and max heart rate, and calories; for indoor rides also average speed, relative effort, average power and max power. Outdoor rides SHALL NOT show power stats anywhere on the tab, even when Strava provides estimated power. When the ride is indoor and no FTP is known, a muted note in the frame SHALL say to set FTP on Strava or with the `ftp` config key. When the ride has a heart-rate stream and heart-rate zones are known, the frame SHALL end with a zone strip: one bar across the frame's width split into segments proportional to the time in each heart-rate zone (as defined in `ride-metrics`), each in its zone's colour, and below it each zone's number and share as a percentage, for example `Z1 8%  Z2 31%  Z3 38%  Z4 19%  Z5 4%`. The strip SHALL be omitted, without a note, when there is no heart-rate stream, no zones, or the streams are still loading.
+**Details.** Below the tiles, a frame titled `Details` SHALL show every other stat as label/value pairs in as many columns as fit: elapsed time, stopped time (elapsed time minus moving time), max speed, average and max heart rate, and calories; for indoor rides also average speed, relative effort, average power and max power. Outdoor rides SHALL NOT show power stats anywhere on the tab, even when Strava provides estimated power. When the ride is indoor and no FTP is known, a muted note in the frame SHALL say to set FTP on Strava or with the `ftp` config key. When the ride has a heart-rate stream and heart-rate zones are known, the frame SHALL end with a zone strip: one bar across the frame's width split into segments proportional to the time in each heart-rate zone (as defined in `ride-metrics`), each in its zone's colour, and below it each zone's number and share as a percentage, for example `Z1 8%  Z2 31%  Z3 38%  Z4 19%  Z5 4%`. The strip SHALL be omitted, without a note, when there is no heart-rate stream, no zones, or the streams are still loading. When the tab has room (see **Height**), one blank line SHALL separate the zone strip from the stats, or the FTP note, above it.
 
 **Route.** When the screen is at least 100 columns wide and the ride has a route (as defined in `route-map`), a frame titled `Route` SHALL sit to the right of the tiles and Details, one column apart from them, a third of the screen wide and at most 42 columns including its border, and exactly as tall as the tiles and Details together. It SHALL show the route fitted to the frame, uncoloured, with start and finish markers and no cursor. It SHALL be omitted, without a note, when the screen is narrower, when the ride has no route, or when the frame would have fewer than 4 rows inside; the tiles and Details then use the full width. Once the `latlng` stream arrives, the route SHALL be redrawn from it.
 
-**Elevation.** Below, a full-width frame SHALL show the elevation profile: an area chart of altitude against distance, 5 rows high, with the maximum and minimum elevation labelled in the configured units. The frame SHALL be titled `Elevation` followed by the elevation gain and the altitude range, for example `Elevation · ↑ 1,204 m · 312–641 m`. The frame SHALL be omitted, without a note, when the ride has no altitude or distance stream or its streams are still loading.
+**Elevation.** Below, a full-width frame SHALL show the elevation profile: an area chart of altitude against distance, 5 rows high, or taller when the tab has room (see **Height**), with the maximum and minimum elevation labelled in the configured units. The frame SHALL be titled `Elevation` followed by the elevation gain and the altitude range, for example `Elevation · ↑ 1,204 m · 312–641 m`. The frame SHALL be omitted, without a note, when the ride has no altitude or distance stream or its streams are still loading.
 
 **Highlights.** Below, a full-width frame SHALL list the ride's segment efforts that earned a badge (a PR rank from 1 to 3, or a KOM/QOM rank from 1 to 10), in ride order, one per row with the same badge as the Segments tab, the segment name (truncated with `…` when needed) and the elapsed time. The frame SHALL be titled `Highlights` followed by the number of PRs (efforts with a PR rank of 1, counted as on the Segments tab) and, when there are any, the number of top-ten KOM/QOM placings, for example `Highlights · 1 PR · 1 top 10`. When not all efforts fit, the last row SHALL say how many more there are on the Segments tab. The frame SHALL be omitted, without a note, when the ride's detail is not cached or no effort earned a badge.
 
 **Notes.** Below, a full-width frame titled `Notes` SHALL show the ride's description, wrapped to the frame's width and cut off with `…` when it doesn't fit. It SHALL be omitted when the ride has no description.
 
-**Height.** The regions SHALL fit the height the tab is given, by these steps in order as the height shrinks: Notes loses rows and then goes, then Highlights loses rows and then goes, then the elevation profile shrinks to 3 rows and then goes. When the tiles and Details don't fit framed even then, every frame on the tab SHALL be drawn bare (no border or title, same content), and the tiles' labels SHALL stay. A frame SHALL never be drawn cut off.
+**Height.** The blank line above the zone strip SHALL be shown only when, with it, the elevation profile (at 5 rows), Highlights and Notes are all shown in full; it makes Details, and the Route frame beside it, one row taller. When the elevation profile, Highlights and Notes are all shown in full and the tab still has rows to spare, the elevation profile SHALL grow by those rows, up to 12 rows high; any rows beyond that stay blank below the tab's content. Highlights and Notes SHALL keep their size and sit below the taller profile. No other region grows, so a tab without an elevation profile may leave rows blank. The regions SHALL fit the height the tab is given, by these steps in order as the height shrinks: the elevation profile gives back its extra rows down to 5, then the blank line above the zone strip goes, then Notes loses rows and then goes, then Highlights loses rows and then goes, then the elevation profile shrinks to 3 rows and then goes. When the tiles and Details don't fit framed even then, every frame on the tab SHALL be drawn bare (no border or title, same content), and the tiles' labels SHALL stay. A frame SHALL never be drawn cut off.
 
 #### Scenario: Outdoor ride
 - **WHEN** an outdoor ride with heart rate and Strava-estimated power is opened
@@ -181,6 +189,38 @@ The Overview tab SHALL show the ride's stats as a set of framed regions, each a 
 #### Scenario: Very short terminal
 - **WHEN** the tab is given fewer rows than the framed Ride and Details frames need
 - **THEN** the tiles and Details stats are shown without borders, and no frame is shown cut off
+
+#### Scenario: Taller profile with room to spare
+- **WHEN** an outdoor ride with a route, an elevation profile, 3 highlights and 4 lines of notes is opened, and the tab is 3 rows taller than those regions need with a 5-row profile
+- **THEN** the elevation profile is 8 rows high, and the Highlights and Notes frames below it show all 3 efforts and all 4 lines
+
+#### Scenario: Profile capped at 12 rows
+- **WHEN** a ride with an elevation profile and no highlights or notes is opened in a terminal tall enough to leave 20 rows spare below a 5-row profile
+- **THEN** the elevation profile is 12 rows high, and the rows below it are blank
+
+#### Scenario: Extra rows go before anything else
+- **WHEN** the ride of the *Taller profile with room to spare* scenario is opened in a terminal 1 row shorter
+- **THEN** the elevation profile is 7 rows high, and Highlights and Notes still show everything
+
+#### Scenario: No growth while something is cut
+- **WHEN** a ride's notes don't all fit the tab
+- **THEN** the elevation profile is 5 rows high and the Notes frame takes the remaining rows, ending with `…`
+
+#### Scenario: No profile, no growth
+- **WHEN** an indoor trainer ride with no altitude stream is opened in a tall terminal
+- **THEN** no region grows to fill the height, and the rows below the tab's content are blank
+
+#### Scenario: Space above the zone strip
+- **WHEN** an outdoor ride with a heart-rate stream and known zones is opened in a 120×40 terminal
+- **THEN** Details shows its stats, one blank line, then the zone strip, and the Route frame is as tall as the Ride and Details frames together
+
+#### Scenario: Space above the zone strip in a short terminal
+- **WHEN** the same ride is opened in an 80×24 terminal
+- **THEN** the zone strip sits directly under the stats, and the elevation profile is shown at 3 rows as before
+
+#### Scenario: The blank line goes after the extra profile rows
+- **WHEN** a ride with a zone strip, an elevation profile and notes is opened, and the tab is 1 row shorter than those regions need with the blank line and a 5-row profile
+- **THEN** the blank line above the zone strip is left out, and the profile is 5 rows high with the notes shown in full
 
 ### Requirement: Map tab
 The Map tab SHALL show the ride's route, as defined in `route-map`, in a frame the full width of the screen and the height left on the tab. The frame SHALL be titled `Map` followed by the zoom level (for example `Map · 4×`) and, when the route is coloured, the colour metric's name (for example `Map · 4× · Heart rate`). Inside the frame, the route SHALL use the full inner width and the height left after one readout line above it and one legend line below it. The readout line SHALL be the same as the Charts tab's readout at the cursor. The legend line SHALL show the start and finish markers and what they mean, and the colour metric: either `colour: none` with a hint that `c` changes it, or the metric's name with its low value, the 6 gradient steps and its high value in the configured units. The map SHALL be redrawn when the terminal is resized, keeping its zoom and centre.

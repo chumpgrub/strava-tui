@@ -7,7 +7,7 @@ import { BrailleView } from "../../components/BrailleView.js";
 import { FRAME, Frame } from "../../components/Frame.js";
 import { type Stat, StatGrid } from "../../components/StatGrid.js";
 import { Tiles } from "../../components/Tiles.js";
-import { ZoneStrip } from "../../components/ZoneStrip.js";
+import { ZONE_STRIP_GAP, ZoneStrip } from "../../components/ZoneStrip.js";
 import type { Units } from "../../config.js";
 import type { CachedEffort } from "../../db/repo.js";
 import type { Tile } from "../../feed/lens.js";
@@ -223,7 +223,11 @@ export function Overview(props: {
               No FTP known: set it on Strava or with the `ftp` config key.
             </Text>
           ) : null}
-          {zoneStrip ? <ZoneStrip seconds={zoneSeconds!} width={leftContent} /> : null}
+          {zoneStrip ? (
+            <Box marginTop={layout.stripGap ? ZONE_STRIP_GAP : 0}>
+              <ZoneStrip seconds={zoneSeconds!} width={leftContent} />
+            </Box>
+          ) : null}
         </Box>
       </Frame>
     </Box>

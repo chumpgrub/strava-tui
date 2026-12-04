@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import polyline from "@mapbox/polyline";
 import { render } from "ink-testing-library";
 import stringWidth from "string-width";
 import { describe, expect, test, vi } from "vitest";
@@ -343,7 +344,7 @@ describe("ride detail: tabs", () => {
     const { s } = setup({ cached: [many] });
     const ui = render(<App services={s} />);
     // Left 10 + elevation 7 leaves 5 rows: 3 inside the Highlights frame.
-    sized(ui, 100, 9 + 22);
+    sized(ui, 100, 10 + 22); // 10 of chrome: from 30 rows, a blank line sits above the tab bar.
     await openRide(ui);
     const f = frame(ui);
     expect(f).toContain("Highlights · 8 PRs");
@@ -380,11 +381,11 @@ describe("ride detail: tabs", () => {
     const has = (t: string) => frame(ui).includes(t);
     expect(has("╭─ Notes ") && has("╭─ Highlights ") && has("╭─ Elevation ")).toBe(true);
     // Left 10 + elevation 7 + highlights 4 = 21 rows of tab.
-    sized(ui, 100, 9 + 21);
+    sized(ui, 100, 10 + 21);
     await tick(50);
     expect(has("╭─ Notes ")).toBe(false);
     expect(has("╭─ Highlights ")).toBe(true);
-    sized(ui, 100, 9 + 20);
+    sized(ui, 100, 9 + 20); // Under 30 rows: no blank line above the tab bar, 9 of chrome.
     await tick(50);
     expect(has("╭─ Highlights ")).toBe(false);
     const profileRows = () => {
@@ -400,6 +401,32 @@ describe("ride detail: tabs", () => {
     ui.unmount();
   });
 
+  test("tab bar set apart: a blank line above it from 30 rows, none at 80×24", async () => {
+    const { s } = setup({ cached: [OUTDOOR] });
+    const ui = render(<App services={s} />);
+    const around = () => {
+      const ls = frame(ui).split("\n");
+      const bar = ls.findIndex((l) => l.includes("[1 Overview]"));
+      return { above: ls[bar - 1]!, twoAbove: ls[bar - 2]!, below: ls[bar + 1]!, next: ls[bar + 2]! };
+    };
+    sized(ui, 100, 30);
+    await openRide(ui);
+    let a = around();
+    expect(a.above.trim()).toBe("");
+    // The date line: date, time · type · bike.
+    expect(a.twoAbove).toContain(" · ");
+    expect(a.below.trim()).toBe("");
+    expect(a.next).toContain("╭─");
+    sized(ui, 80, 24);
+    await tick(50);
+    a = around();
+    // Directly under the date line.
+    expect(a.above).toContain(" · ");
+    expect(a.below.trim()).toBe("");
+    expect(frame(ui).split("\n").length).toBeLessThanOrEqual(24);
+    ui.unmount();
+  });
+
   test("very short terminal: tiles and Details bare, no frame cut off", async () => {
     const { s } = setup({ cached: [OUTDOOR] });
     const ui = render(<App services={s} />);
@@ -411,6 +438,65 @@ describe("ride detail: tabs", () => {
     expect(f).toContain("moving time");
     expect(f).toMatch(/Elapsed time\s+1:05:00/);
     ui.unmount();
+  });
+
+  describe("overview height", () => {
+    const summary_polyline = polyline.encode(
+      Array.from({ length: 40 }, (_, i): [number, number] => [51.5 + 0.05 * Math.sin((Math.PI * i) / 39), -0.4 + (0.3 * i) / 39]),
+    );
+    const routed = { ...OUTDOOR, summary: { ...OUTDOOR.summary, map: { id: "a1", summary_polyline } } };
+    const profileRows = (ui: ReturnType<typeof render>) => {
+      const ls = frame(ui).split("\n");
+      const top = ls.findIndex((l) => l.includes("╭─ Elevation "));
+      return ls.slice(top + 1).findIndex((l) => l.includes("╰"));
+    };
+
+    test("120×40: a blank line above the zone strip, and Route as tall as Ride and Details", async () => {
+      const { s } = setup({ cached: [routed], outdoor: routed.summary });
+      const ui = render(<App services={s} />);
+      sized(ui, 120, 40);
+      await openRide(ui);
+      const ls = frame(ui).split("\n");
+      const labels = ls.findIndex((l) => l.includes("Z1 0%"));
+      expect(ls[labels - 1]).toMatch(/█{20,}/);
+      // Stats, one blank line inside the frame, then the strip.
+      expect(ls[labels - 2]!.slice(0, 1 + 77)).toMatch(/^ │ +│$/);
+      expect(ls[labels - 3]).toMatch(/Avg HR/);
+      // Route's top is level with Ride's, and its bottom with Details'.
+      const top = ls.findIndex((l) => l.includes("╭─ Ride"));
+      expect(ls[top]).toContain("╭─ Route");
+      expect(ls[labels + 1]).toMatch(/^ ╰─+╯ ╰─+╯$/);
+      ui.unmount();
+    });
+
+    test("80×24: the zone strip sits under the stats, and the profile keeps 3 rows", async () => {
+      const { s } = setup({ cached: [routed], outdoor: routed.summary });
+      const ui = render(<App services={s} />);
+      sized(ui, 80, 24);
+      await openRide(ui);
+      const ls = frame(ui).split("\n");
+      const labels = ls.findIndex((l) => l.includes("Z1 0%"));
+      expect(ls[labels - 1]).toMatch(/█{20,}/);
+      expect(ls[labels - 2]).toMatch(/Avg HR/);
+      expect(profileRows(ui)).toBe(3);
+      ui.unmount();
+    });
+
+    test("rows to spare grow the profile; Highlights and Notes stay whole below it", async () => {
+      const { s } = setup({ cached: [routed], outdoor: routed.summary });
+      const ui = render(<App services={s} />);
+      // Left 11 + elevation 7 + highlights 4 + notes 3 = 25 rows of tab; 3 more grow the profile to 8.
+      sized(ui, 120, 10 + 28);
+      await openRide(ui);
+      expect(profileRows(ui)).toBe(8);
+      const f = frame(ui);
+      expect(f.indexOf("╭─ Elevation ")).toBeLessThan(f.indexOf("╭─ Highlights "));
+      expect(f).toContain("Col de Test");
+      expect(f).toContain("Sprint Lane");
+      expect(f).toContain("Windy out there.");
+      expect(f).not.toContain("…");
+      ui.unmount();
+    });
   });
 
   test("segments: badges, counts, scrolling selection; outdoor has no power column", async () => {
