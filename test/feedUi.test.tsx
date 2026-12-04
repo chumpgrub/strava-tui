@@ -181,6 +181,24 @@ describe("feed screen", () => {
     ui.unmount();
   });
 
+  test("vim keys choose a filter: f, j, l×4, Enter sets the type to mtb", async () => {
+    const g = gated();
+    const s = seeded(0, g.fetch);
+    s.repo.upsertActivities([
+      activity({ id: 1, name: "Road loop", sport_type: "Ride", start_date: "2026-11-27T08:00:00Z", start_date_local: "2026-11-27T08:00:00Z" }),
+      activity({ id: 2, name: "Trail blast", sport_type: "MountainBikeRide", start_date: "2026-11-26T08:00:00Z", start_date_local: "2026-11-26T08:00:00Z" }),
+    ]);
+    const ui = render(<App services={s} />);
+    await widen(ui);
+    // all → indoor → outdoor → road → mtb; j and l don't reach the feed while the panel is open.
+    await press(ui, "f", "j", "l", "l", "l", "l", KEY.enter);
+    const f = ui.lastFrame()!;
+    expect(f).toContain("filters: mtb");
+    expect(f).toContain("Trail blast");
+    expect(f).not.toContain("Road loop");
+    ui.unmount();
+  });
+
   test("an invalid custom date keeps the panel open with an inline error", async () => {
     const g = gated();
     const s = seeded(3, g.fetch);

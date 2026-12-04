@@ -1,6 +1,5 @@
-import { TextInput } from "@inkjs/ui";
 import { Box, Text, useInput } from "ink";
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { Units } from "../config.js";
 import type { CachedGear, FeedRide } from "../db/repo.js";
 import { type BikeFilter, type DatePreset, type Filters, isValidDate, type TypeFilter } from "../feed/filter.js";
@@ -56,12 +55,61 @@ interface Draft {
   min: string;
 }
 
+/** Characters each text field accepts: anything else typed or pasted into it is dropped. */
+const DATE_CHARS = /[0-9-]/;
+const NUMBER_CHARS = /[0-9.]/;
+
+/**
+ * A one-line text field that only accepts `accept` characters, so the panel's
+ * letter keys (`h`/`j`/`k`/`l`) are never typed into it. Controlled; looks like
+ * `@inkjs/ui`'s `TextInput` (inverse cursor, dim placeholder). Mount it only
+ * while its field is selected: it takes every key it's sent, and starts with
+ * the cursor at the end.
+ */
+export function FilterField(props: { value: string; onChange: (v: string) => void; accept: RegExp; placeholder: string }) {
+  const { value } = props;
+  const [cursor, setCursor] = useState(value.length);
+  const at = Math.min(cursor, value.length);
+
+  useInput((input, key) => {
+    if (key.leftArrow) return setCursor(Math.max(0, at - 1));
+    if (key.rightArrow) return setCursor(Math.min(value.length, at + 1));
+    if (key.backspace || key.delete) {
+      if (at === 0) return;
+      props.onChange(value.slice(0, at - 1) + value.slice(at));
+      return setCursor(at - 1);
+    }
+    if (key.ctrl || key.meta || key.return || key.escape || key.tab || key.upArrow || key.downArrow) return;
+    // Pasted text arrives as one string: keep its accepted characters.
+    const text = [...input].filter((c) => props.accept.test(c)).join("");
+    if (!text) return;
+    props.onChange(value.slice(0, at) + text + value.slice(at));
+    setCursor(at + text.length);
+  });
+
+  if (!value) {
+    return (
+      <Text>
+        <Text inverse>{props.placeholder[0] ?? " "}</Text>
+        <Text dimColor>{props.placeholder.slice(1)}</Text>
+      </Text>
+    );
+  }
+  return (
+    <Text>
+      {value.slice(0, at)}
+      <Text inverse>{value[at] ?? " "}</Text>
+      {value.slice(at + 1)}
+    </Text>
+  );
+}
+
 function cycle<T>(options: Option<T>[], current: T, delta: number, eq: (a: T, b: T) => boolean = (a, b) => a === b): T {
   const i = Math.max(0, options.findIndex((o) => eq(o.value, current)));
   return options[(i + delta + options.length) % options.length]!.value;
 }
 
-/** Modal filter form: ↑/↓/Tab move, ←/→ change, Enter applies, Esc cancels. */
+/** Modal filter form: ↑/↓/j/k/Tab move, ←/→/h/l change, Enter applies, Esc cancels. */
 export function FilterPanel(props: {
   filters: Filters;
   units: Units;
@@ -85,16 +133,6 @@ export function FilterPanel(props: {
 
   const fields: FieldId[] = draft.date === "custom" ? ["date", "from", "to", "type", "bike", "min"] : ["date", "type", "bike", "min"];
   const update = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
-  // Stable, no-op-when-unchanged handlers: TextInput re-reports its value from
-  // an effect whenever `onChange` changes identity.
-  const setText = useCallback(
-    (key: "from" | "to" | "min", v: string) => setDraft((d) => (d[key] === v ? d : { ...d, [key]: v })),
-    [],
-  );
-  const onFrom = useCallback((v: string) => setText("from", v), [setText]);
-  const onTo = useCallback((v: string) => setText("to", v), [setText]);
-  const onMin = useCallback((v: string) => setText("min", v), [setText]);
-  const textHandlers = { from: onFrom, to: onTo, min: onMin };
 
   const apply = () => {
     const errs: Partial<Record<FieldId, string>> = {};
@@ -117,13 +155,16 @@ export function FilterPanel(props: {
     });
   };
 
-  useInput((_input, key) => {
+  useInput((input, key) => {
     if (key.escape) return props.onCancel();
     if (key.return) return apply();
+    // Vim keys only as plain letters. On a text field the field drops them, so they're never typed.
+    const vim = key.ctrl || key.meta ? "" : input;
     const i = fields.indexOf(field);
-    if (key.downArrow || (key.tab && !key.shift)) return setField(fields[(i + 1) % fields.length]!);
-    if (key.upArrow || (key.tab && key.shift)) return setField(fields[(i - 1 + fields.length) % fields.length]!);
-    const delta = key.rightArrow ? 1 : key.leftArrow ? -1 : 0;
+    if (vim === "j" || key.downArrow || (key.tab && !key.shift)) return setField(fields[(i + 1) % fields.length]!);
+    if (vim === "k" || key.upArrow || (key.tab && key.shift)) return setField(fields[(i - 1 + fields.length) % fields.length]!);
+    // On a text field these do nothing here: the arrows move its text cursor, and h/l are ignored.
+    const delta = vim === "l" || key.rightArrow ? 1 : vim === "h" || key.leftArrow ? -1 : 0;
     if (delta === 0) return;
     if (field === "date") update({ date: cycle(DATE_OPTIONS, draft.date, delta) });
     else if (field === "type") update({ type: cycle(types, draft.type, delta) });
@@ -142,10 +183,10 @@ export function FilterPanel(props: {
     const current = options.find((o) => (eq ? eq(o.value, value) : o.value === value))?.label ?? "?";
     return <Text>{field === id ? `‹ ${current} ›` : current}</Text>;
   };
-  const text = (id: FieldId, key: "from" | "to" | "min", placeholder: string) => (
+  const text = (id: FieldId, key: "from" | "to" | "min", accept: RegExp, placeholder: string) => (
     <Box>
       {field === id ? (
-        <TextInput defaultValue={draft[key]} placeholder={placeholder} onChange={textHandlers[key]} />
+        <FilterField value={draft[key]} accept={accept} placeholder={placeholder} onChange={(v) => update({ [key]: v })} />
       ) : (
         <Text dimColor={!draft[key]}>{draft[key] || placeholder}</Text>
       )}
@@ -164,11 +205,11 @@ export function FilterPanel(props: {
         <>
           <Box>
             {label("from", "From")}
-            {text("from", "from", "YYYY-MM-DD")}
+            {text("from", "from", DATE_CHARS, "YYYY-MM-DD")}
           </Box>
           <Box>
             {label("to", "To")}
-            {text("to", "to", "YYYY-MM-DD")}
+            {text("to", "to", DATE_CHARS, "YYYY-MM-DD")}
           </Box>
         </>
       )}
@@ -182,9 +223,9 @@ export function FilterPanel(props: {
       </Box>
       <Box>
         {label("min", `Min distance`)}
-        {text("min", "min", `0 ${distanceUnit(props.units)}`)}
+        {text("min", "min", NUMBER_CHARS, `0 ${distanceUnit(props.units)}`)}
       </Box>
-      <Text dimColor>↑/↓ move · ←/→ change · Enter apply · Esc cancel</Text>
+      <Text dimColor>↑/↓ j/k move · ←/→ h/l change · Enter apply · Esc cancel</Text>
     </Box>
   );
 }
