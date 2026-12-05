@@ -11,42 +11,60 @@ See [PLAN.md](PLAN.md) for the roadmap.
 
 ## Setup
 
-1. **Create a Strava API application** at <https://www.strava.com/settings/api>.
-   Set **Authorization Callback Domain** to `localhost`.
+strava-tui signs in to Strava through your own Strava API application, so each
+user creates one. Creating a Strava API application requires a Strava subscription.
 
-2. **Add its credentials** to `~/.config/strava-tui/config.toml`
-   (or `$XDG_CONFIG_HOME/strava-tui/config.toml`):
-
-   ```toml
-   units = "metric"          # or "imperial"
-
-   [sync]
-   interval_minutes = 15     # background sync while the TUI is open; 0 = off, else 5–1440
-
-   [strava]
-   client_id = "12345"
-   client_secret = "your-client-secret"
-   # redirect_port = 8723    # change if the port is taken
-   ```
-
-   Restrict the file: `chmod 600 ~/.config/strava-tui/config.toml`.
-   Alternatively set `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET`, which override the file.
-
-3. **Install and sign in:**
+1. **Install:**
 
    ```sh
    npm install
    npm run build
    npm link            # puts `strava-tui` on your PATH
-   strava-tui auth     # opens your browser to approve access
-   strava-tui          # launch the TUI
    ```
+
+2. **Run the guided setup:**
+
+   ```sh
+   strava-tui setup
+   ```
+
+   It opens <https://www.strava.com/settings/api> and tells you what to fill in on
+   Strava's form (the **Authorization Callback Domain** must be `localhost`). Then
+   it asks for the app's Client ID and Client Secret (the secret is hidden as you
+   type), checks them by signing you in, and saves them to
+   `~/.config/strava-tui/config.toml` (mode 0600), keeping any other settings there.
+
+3. **Launch the TUI:** `strava-tui`
+
+### Setting up the credentials by hand
+
+Instead of `strava-tui setup`, you can create the app at
+<https://www.strava.com/settings/api> yourself (Authorization Callback Domain
+`localhost`) and add its credentials to `~/.config/strava-tui/config.toml`
+(or `$XDG_CONFIG_HOME/strava-tui/config.toml`):
+
+```toml
+units = "metric"          # or "imperial"
+
+[sync]
+interval_minutes = 15     # background sync while the TUI is open; 0 = off, else 5–1440
+
+[strava]
+client_id = "12345"
+client_secret = "your-client-secret"
+# redirect_port = 8723    # change if the port is taken
+```
+
+Restrict the file with `chmod 600 ~/.config/strava-tui/config.toml`, then run
+`strava-tui auth` to sign in. Alternatively set `STRAVA_CLIENT_ID` and
+`STRAVA_CLIENT_SECRET`, which override the file.
 
 ## Commands
 
 | Command | |
 |---|---|
 | `strava-tui` | Launch the terminal UI |
+| `strava-tui setup` | Create your Strava API app and save its credentials (guided) |
 | `strava-tui auth` | Sign in to Strava |
 | `strava-tui auth status` | Show sign-in status, scopes and token expiry |
 | `strava-tui logout` | Sign out and revoke access |

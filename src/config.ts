@@ -92,10 +92,17 @@ function expandDir(value: string, home: string): string | undefined {
 
 /** Load config.toml (optional) and apply environment overrides. */
 export function loadConfig(opts: { file: string; env?: Env; home?: string }): Config {
+  return parseConfig(readText(opts.file), opts);
+}
+
+/**
+ * Build the config from config.toml's text (undefined when the file doesn't
+ * exist) and apply environment overrides. `file` is only used in messages.
+ */
+export function parseConfig(text: string | undefined, opts: { file: string; env?: Env; home?: string }): Config {
   const { file } = opts;
   const env = opts.env ?? process.env;
   const home = opts.home ?? os.homedir();
-  const text = readText(file);
   const doc: Table = text === undefined ? {} : parseToml(file, text);
 
   const config: Config = {

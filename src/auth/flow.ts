@@ -39,15 +39,21 @@ async function exchangeCode(fetchFn: FetchFn, creds: ClientCredentials, code: st
   } catch (err) {
     throw new AuthError("Could not reach Strava to finish signing in. Check your network connection.", { cause: err });
   }
-  if (!res.ok) {
-    const hint = res.status === 400 || res.status === 401 ? " Check strava.client_id and strava.client_secret." : "";
-    throw new AuthError(`Strava rejected the sign-in (HTTP ${res.status}).${hint}`);
+  if (res.status === 400 || res.status === 401) {
+    throw new AuthError(
+      `Strava rejected the client ID or client secret (HTTP ${res.status}). ` +
+        "Run `strava-tui setup` to enter them again.",
+      { reason: "invalid_client" },
+    );
   }
+  if (!res.ok) throw new AuthError(`Strava rejected the sign-in (HTTP ${res.status}).`);
   return (await res.json()) as TokenResponse;
 }
 
 export interface AuthFlowOptions {
   config: Config;
+  /** Sign in with these instead of the configured credentials (setup passes what was just typed). */
+  credentials?: ClientCredentials;
   tokenStore: TokenStore;
   fetch?: FetchFn;
   openBrowser: OpenBrowser;
@@ -59,7 +65,7 @@ export interface AuthFlowOptions {
 
 /** Run the full OAuth sign-in. Resolves with the signed-in athlete. */
 export async function runAuthFlow(opts: AuthFlowOptions): Promise<Athlete> {
-  const creds = requireCredentials(opts.config);
+  const creds = opts.credentials ?? requireCredentials(opts.config);
   const fetchFn = opts.fetch ?? fetch;
   const state = randomBytes(16).toString("hex");
   const server = await startCallbackServer({
@@ -107,27 +113,39 @@ export interface LogoutResult {
   wasSignedIn: boolean;
   /** Whether Strava confirmed the token was revoked. */
   revoked: boolean;
+  /** No revoke request was sent because no client credentials are configured. */
+  skipped: boolean;
 }
 
-/** Best-effort remote revoke (5s timeout), then always delete local tokens. */
-export async function logout(opts: { tokenStore: TokenStore; fetch?: FetchFn }): Promise<LogoutResult> {
+/**
+ * Delete local tokens, then revoke the refresh token with Strava (best effort,
+ * 5s timeout). Revoking the refresh token also revokes its access tokens.
+ */
+export async function logout(opts: {
+  tokenStore: TokenStore;
+  credentials?: ClientCredentials;
+  fetch?: FetchFn;
+}): Promise<LogoutResult> {
   const tokens = opts.tokenStore.read();
   const fileExisted = opts.tokenStore.delete();
-  if (!tokens) return { wasSignedIn: fileExisted, revoked: false };
+  if (!tokens) return { wasSignedIn: fileExisted, revoked: false, skipped: false };
+  const creds = opts.credentials;
+  if (!creds) return { wasSignedIn: true, revoked: false, skipped: true };
   let revoked = false;
   try {
-    const res = await (opts.fetch ?? fetch)(STRAVA_OAUTH.deauthorize, {
+    const basic = Buffer.from(`${creds.clientId}:${creds.clientSecret}`).toString("base64");
+    const res = await (opts.fetch ?? fetch)(STRAVA_OAUTH.revoke, {
       method: "POST",
       headers: {
-        authorization: `Bearer ${tokens.accessToken}`,
+        authorization: `Basic ${basic}`,
         "content-type": "application/x-www-form-urlencoded",
       },
-      body: new URLSearchParams({ access_token: tokens.accessToken }),
+      body: new URLSearchParams({ token: tokens.refreshToken }),
       signal: AbortSignal.timeout(5_000),
     });
-    revoked = res.ok;
+    revoked = res.status === 200;
   } catch {
     revoked = false;
   }
-  return { wasSignedIn: true, revoked };
+  return { wasSignedIn: true, revoked, skipped: false };
 }

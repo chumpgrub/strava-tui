@@ -119,7 +119,9 @@ describe("TokenManager", () => {
 });
 
 /** Start a flow and return a helper to hit its callback server like a browser would. */
-async function startFlow(opts: { fetch?: typeof fetch; timeoutMs?: number; openFails?: boolean } = {}) {
+async function startFlow(
+  opts: { fetch?: typeof fetch; timeoutMs?: number; openFails?: boolean; config?: Config; credentials?: { clientId: string; clientSecret: string } } = {},
+) {
   const s = store();
   const lines: string[] = [];
   let authorize!: URL;
@@ -133,7 +135,8 @@ async function startFlow(opts: { fetch?: typeof fetch; timeoutMs?: number; openF
       return json({ token_type: "Bearer", access_token: "a", refresh_token: "r", expires_at: nowS + 3600, expires_in: 3600, athlete: athlete() });
     });
   const flow = runAuthFlow({
-    config: config(),
+    config: opts.config ?? config(),
+    credentials: opts.credentials,
     tokenStore: s,
     fetch: exchange,
     port: 0,
@@ -218,12 +221,46 @@ describe("runAuthFlow", () => {
     await expect(t.flow).rejects.toThrow(/Timed out/);
   });
 
-  test("failed code exchange shows an error page and stores nothing", async () => {
-    const t = await startFlow({ fetch: fakeFetch(() => json({ message: "Bad Request" }, 400)) });
+  test.each([400, 401])("code exchange rejected with %i is invalid_client, shows an error page and stores nothing", async (status) => {
+    const t = await startFlow({ fetch: fakeFetch(() => json({ message: "Bad Request" }, status)) });
     const res = await t.callback({ state: t.state, code: "the-code", scope: ALL_SCOPES });
     expect(await res.text()).toContain("Sign-in failed");
-    await expect(t.flow).rejects.toThrow(/client_secret/);
+    const err = await t.flow.catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AuthError);
+    expect((err as AuthError).reason).toBe("invalid_client");
+    expect((err as Error).message).toMatch(/client ID or client secret/);
+    expect((err as Error).message).toContain("strava-tui setup");
     expect(t.store.read()).toBeUndefined();
+  });
+
+  test("other exchange failures are not invalid_client", async () => {
+    const t = await startFlow({ fetch: fakeFetch(() => json({}, 503)) });
+    await t.callback({ state: t.state, code: "the-code", scope: ALL_SCOPES });
+    const err = await t.flow.catch((e: unknown) => e);
+    expect((err as AuthError).reason).toBe("other");
+    expect((err as Error).message).toContain("503");
+  });
+
+  test("the credentials option wins over config and env", async () => {
+    const t = await startFlow({
+      config: config({ clientId: "999", clientSecret: "from-env" }),
+      credentials: { clientId: "555", clientSecret: "typed" },
+    });
+    expect(t.authorize.searchParams.get("client_id")).toBe("555");
+    await t.callback({ state: t.state, code: "the-code", scope: ALL_SCOPES });
+    await t.flow;
+    const body = formBody(vi.mocked(t.exchange).mock.calls[0]![1]!);
+    expect(body.get("client_id")).toBe("555");
+    expect(body.get("client_secret")).toBe("typed");
+  });
+
+  test("the credentials option works when none are configured", async () => {
+    const t = await startFlow({
+      config: config({ clientId: undefined, clientSecret: undefined }),
+      credentials: { clientId: "555", clientSecret: "typed" },
+    });
+    await t.callback({ state: t.state, code: "the-code", scope: ALL_SCOPES });
+    await expect(t.flow).resolves.toMatchObject({ id: 42 });
   });
 
   test("port in use fails immediately naming the port", async () => {
@@ -253,21 +290,42 @@ describe("runAuthFlow", () => {
       print: () => undefined,
     }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(AuthError);
+    expect((err as AuthError).reason).toBe("not_configured");
+    expect((err as Error).message).toContain("strava-tui setup");
     expect((err as Error).message).toContain("https://www.strava.com/settings/api");
     expect((err as Error).message).toContain("localhost");
   });
 });
 
 describe("logout", () => {
-  test("revokes and deletes tokens", async () => {
+  test("revokes the refresh token with HTTP Basic auth and deletes tokens", async () => {
     const s = store();
     s.write(tokens());
-    const f = fakeFetch((url) => {
-      expect(url.pathname).toBe("/oauth/deauthorize");
-      return json({ access_token: "access-1" });
+    const f = fakeFetch((url, init) => {
+      expect(url.href).toBe("https://www.strava.com/oauth/revoke");
+      expect(init.method).toBe("POST");
+      expect(formBody(init).get("token")).toBe("refresh-1");
+      expect([...formBody(init).keys()]).toEqual(["token"]);
+      const headers = new Headers(init.headers);
+      expect(headers.get("authorization")).toBe(`Basic ${Buffer.from("123:shh").toString("base64")}`);
+      expect(headers.get("content-type")).toBe("application/x-www-form-urlencoded");
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+      return json({});
     });
-    expect(await logout({ tokenStore: s, fetch: f })).toEqual({ wasSignedIn: true, revoked: true });
+    expect(await logout({ tokenStore: s, credentials: creds(), fetch: f })).toEqual({ wasSignedIn: true, revoked: true, skipped: false });
+    expect(f).toHaveBeenCalledTimes(1);
     expect(s.read()).toBeUndefined();
+  });
+
+  test("503: tokens still deleted, not revoked", async () => {
+    const s = store();
+    s.write(tokens());
+    expect(await logout({ tokenStore: s, credentials: creds(), fetch: fakeFetch(() => json({}, 503)) })).toEqual({
+      wasSignedIn: true,
+      revoked: false,
+      skipped: false,
+    });
+    expect(existsSync(s.file)).toBe(false);
   });
 
   test("offline: tokens still deleted, revoke reported as failed", async () => {
@@ -276,11 +334,22 @@ describe("logout", () => {
     const f = fakeFetch(() => {
       throw new TypeError("fetch failed");
     });
-    expect(await logout({ tokenStore: s, fetch: f })).toEqual({ wasSignedIn: true, revoked: false });
+    expect(await logout({ tokenStore: s, credentials: creds(), fetch: f })).toEqual({ wasSignedIn: true, revoked: false, skipped: false });
+    expect(existsSync(s.file)).toBe(false);
+  });
+
+  test("no credentials: no request, tokens deleted, revoke skipped", async () => {
+    const s = store();
+    s.write(tokens());
+    const f = fakeFetch(() => json({}));
+    expect(await logout({ tokenStore: s, fetch: f })).toEqual({ wasSignedIn: true, revoked: false, skipped: true });
+    expect(f).not.toHaveBeenCalled();
     expect(existsSync(s.file)).toBe(false);
   });
 
   test("not signed in", async () => {
-    expect(await logout({ tokenStore: store(), fetch: fakeFetch(() => json({})) })).toEqual({ wasSignedIn: false, revoked: false });
+    const f = fakeFetch(() => json({}));
+    expect(await logout({ tokenStore: store(), credentials: creds(), fetch: f })).toEqual({ wasSignedIn: false, revoked: false, skipped: false });
+    expect(f).not.toHaveBeenCalled();
   });
 });

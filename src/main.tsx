@@ -4,9 +4,12 @@ import { parseArgs } from "node:util";
 import { render } from "ink";
 import { App } from "./app.js";
 import { StravaError } from "./api/errors.js";
+import { credentialsHelp, manualCredentialsSteps } from "./auth/credentials.js";
 import { logout, runAuthFlow } from "./auth/flow.js";
-import { isAppError } from "./errors.js";
+import { runSetup } from "./auth/setup.js";
+import { AuthError, isAppError } from "./errors.js";
 import { relativeTime } from "./format.js";
+import type { Env } from "./paths.js";
 import { createServices, type ServiceDeps, type Services } from "./services.js";
 import { guessBackground, highlightFor, queryBackground } from "./terminal/background.js";
 
@@ -14,6 +17,7 @@ export const USAGE = `Usage: strava-tui [command]
 
 Commands:
   (none)          Launch the interactive terminal UI
+  setup           Create your Strava API app and save its credentials
   auth            Sign in to Strava (opens your browser)
   auth status     Show whether you're signed in
   logout          Sign out and revoke access
@@ -32,8 +36,14 @@ Environment:
 export interface Io {
   stdout: (s: string) => void;
   stderr: (s: string) => void;
+  /** Both stdin and stdout are terminals. */
   isTTY: boolean;
+  /** stdin is a terminal (prompts need it). */
+  stdinIsTTY?: boolean;
 }
+
+/** Whether the user can answer prompts. */
+const interactive = (io: Io) => io.isTTY && io.stdinIsTTY === true;
 
 export function version(): string {
   // src/cli.tsx and dist/cli.js are both one level below package.json
@@ -41,12 +51,13 @@ export function version(): string {
   return pkg.version;
 }
 
-type Command = "tui" | "auth" | "auth-status" | "logout" | "sync";
+type Command = "tui" | "setup" | "auth" | "auth-status" | "logout" | "sync";
 
 function resolveCommand(positionals: string[]): Command | undefined {
   const key = positionals.join(" ");
   const table: Record<string, Command> = {
     "": "tui",
+    setup: "setup",
     auth: "auth",
     "auth status": "auth-status",
     logout: "logout",
@@ -55,7 +66,40 @@ function resolveCommand(positionals: string[]): Command | undefined {
   return table[key];
 }
 
-async function cmdAuth(s: Services, io: Io): Promise<number> {
+async function cmdSetup(s: Services, io: Io, env: Env): Promise<number> {
+  if (!interactive(io)) {
+    io.stderr(
+      "`strava-tui setup` asks questions, so it needs an interactive terminal.\n" +
+        "To configure the Strava API credentials by hand instead:\n\n" +
+        manualCredentialsSteps(s.config.path) +
+        "\n",
+    );
+    return 1;
+  }
+  return runSetup({
+    config: s.config,
+    env,
+    tokenStore: s.tokenStore,
+    fetch: s.fetch,
+    openBrowser: s.openBrowser,
+    prompter: s.prompter,
+    print: (l) => io.stdout(l + "\n"),
+    saveAthlete: (a) => s.repo.saveAthlete(a),
+  });
+}
+
+async function cmdAuth(s: Services, io: Io, env: Env): Promise<number> {
+  const { clientId, clientSecret } = s.config.strava;
+  if (!clientId || !clientSecret) {
+    const help = credentialsHelp(s.config.path);
+    if (!interactive(io)) throw new AuthError(help, { reason: "not_configured" });
+    io.stdout("Strava API credentials are not configured.\n");
+    if (await s.prompter.confirm("Run setup now?", true)) {
+      io.stdout("\n");
+      return cmdSetup(s, io, env);
+    }
+    throw new AuthError(help, { reason: "not_configured" });
+  }
   const athlete = await runAuthFlow({
     config: s.config,
     tokenStore: s.tokenStore,
@@ -94,9 +138,16 @@ function cmdAuthStatus(s: Services, io: Io): number {
 }
 
 async function cmdLogout(s: Services, io: Io): Promise<number> {
-  const r = await logout({ tokenStore: s.tokenStore, fetch: s.fetch });
+  const { clientId, clientSecret } = s.config.strava;
+  const credentials = clientId && clientSecret ? { clientId, clientSecret } : undefined;
+  const r = await logout({ tokenStore: s.tokenStore, credentials, fetch: s.fetch });
   if (!r.wasSignedIn) io.stdout("Not signed in.\n");
   else if (r.revoked) io.stdout("Signed out and revoked strava-tui's access.\n");
+  else if (r.skipped)
+    io.stdout(
+      "Signed out locally. No Strava API credentials are configured, so access couldn't be revoked with Strava.\n" +
+        "You can revoke it at https://www.strava.com/settings/apps\n",
+    );
   else
     io.stdout(
       "Signed out locally, but couldn't revoke access with Strava (offline?).\n" +
@@ -207,8 +258,10 @@ export async function main(argv: string[], io: Io, deps: ServiceDeps = {}): Prom
   try {
     services = createServices({ ...deps, env, home: deps.home ?? os.homedir() });
     switch (command) {
+      case "setup":
+        return await cmdSetup(services, io, env);
       case "auth":
-        return await cmdAuth(services, io);
+        return await cmdAuth(services, io, env);
       case "auth-status":
         return cmdAuthStatus(services, io);
       case "logout":

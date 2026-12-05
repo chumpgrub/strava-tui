@@ -28,7 +28,17 @@ export class ConfigError extends AppError {
   }
 }
 
-export class AuthError extends AppError {}
+/** Why sign-in failed, for callers that react differently (setup re-prompts on "invalid_client"). */
+export type AuthErrorReason = "invalid_client" | "not_configured" | "other";
+
+export class AuthError extends AppError {
+  readonly reason: AuthErrorReason;
+
+  constructor(message: string, options: { reason?: AuthErrorReason; exitCode?: number; cause?: unknown } = {}) {
+    super(message, options);
+    this.reason = options.reason ?? "other";
+  }
+}
 
 export class MigrationError extends AppError {}
 

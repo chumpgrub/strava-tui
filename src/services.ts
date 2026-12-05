@@ -14,6 +14,7 @@ import { openDatabase } from "./db/open.js";
 import { Repo } from "./db/repo.js";
 import { LoadService, type Thresholds } from "./fitness/loads.js";
 import { type Env, ensureDirs, type Paths, resolvePaths } from "./paths.js";
+import { type Prompter, readlinePrompter } from "./prompter.js";
 import { DetailService } from "./sync/detail.js";
 import { SyncEngine } from "./sync/engine.js";
 import { SyncScheduler, type Timers } from "./sync/scheduler.js";
@@ -24,6 +25,8 @@ export interface ServiceDeps {
   fetch?: FetchFn;
   clock?: Clock;
   openBrowser?: OpenBrowser;
+  /** Questions for `setup` and `auth` (tests pass a scripted one). */
+  prompter?: Prompter;
   /** Retry backoff sleep (tests pass a no-op). */
   sleep?: (ms: number) => Promise<void>;
   /** Scheduler timers (tests pass fakes). */
@@ -49,6 +52,7 @@ export interface Services {
   fetch: FetchFn;
   clock: Clock;
   openBrowser: OpenBrowser;
+  prompter: Prompter;
   close(): void;
 }
 
@@ -114,6 +118,7 @@ export function createServices(deps: ServiceDeps = {}): Services {
     fetch: fetchFn,
     clock,
     openBrowser: deps.openBrowser ?? ((url) => open(url)),
+    prompter: deps.prompter ?? readlinePrompter(),
     close: () => {
       scheduler.stop();
       detail.stop();

@@ -1,7 +1,7 @@
 export const STRAVA_OAUTH = {
   authorize: "https://www.strava.com/oauth/authorize",
   token: "https://www.strava.com/oauth/token",
-  deauthorize: "https://www.strava.com/oauth/deauthorize",
+  revoke: "https://www.strava.com/oauth/revoke",
 } as const;
 
 export const REQUIRED_SCOPES = ["read", "activity:read_all", "profile:read_all"] as const;

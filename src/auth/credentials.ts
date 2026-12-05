@@ -6,10 +6,9 @@ export interface ClientCredentials {
   clientSecret: string;
 }
 
-export function credentialsHelp(configPath: string): string {
+/** The steps for configuring credentials by hand, without `strava-tui setup`. */
+export function manualCredentialsSteps(configPath: string): string {
   return [
-    "Strava API credentials are not configured.",
-    "",
     "1. Create an API application at https://www.strava.com/settings/api",
     '   and set its "Authorization Callback Domain" to: localhost',
     `2. Put its Client ID and Client Secret in ${configPath}:`,
@@ -24,8 +23,19 @@ export function credentialsHelp(configPath: string): string {
   ].join("\n");
 }
 
+export function credentialsHelp(configPath: string): string {
+  return [
+    "Strava API credentials are not configured.",
+    "",
+    "Run `strava-tui setup` in a terminal: it walks you through creating a Strava API",
+    "application and saves its credentials. Or set them up by hand:",
+    "",
+    manualCredentialsSteps(configPath),
+  ].join("\n");
+}
+
 export function requireCredentials(config: Config): ClientCredentials {
   const { clientId, clientSecret } = config.strava;
-  if (!clientId || !clientSecret) throw new AuthError(credentialsHelp(config.path));
+  if (!clientId || !clientSecret) throw new AuthError(credentialsHelp(config.path), { reason: "not_configured" });
   return { clientId, clientSecret };
 }
